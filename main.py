@@ -1,8 +1,9 @@
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from typing import Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from services.sarvam_llm import (
@@ -11,24 +12,32 @@ from services.sarvam_llm import (
     generate_unblock_plan,
 )
 from services.sarvam_voice import text_to_speech, transcribe_audio
+from services.sarvam_prism import analyze_task_state
+from services.sarvam_translate import SUPPORTED_LANGUAGES, translate_text
 
 app = FastAPI(title="Unblock Me", description="A small anti-procrastination buddy.")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
 @app.get("/", include_in_schema=False)
-def home() -> FileResponse:
-    return FileResponse(Path(__file__).parent / "static" / "index.html")
+def home() -> dict[str, str]:
+    return {
+        "service": "Unblock Me API",
+        "status": "running",
+        "frontend": "http://localhost:3000/",
+        "docs": "/docs",
+    }
 
 
 class UnblockRequest(BaseModel):
     task: str = Field(min_length=1)
-    mood: str = "overwhelmed"
+    mood: Literal["auto", "tired", "overwhelmed", "confused", "distracted"] = "auto"
 
     @field_validator("task", "mood")
     @classmethod
@@ -45,6 +54,33 @@ class UnblockPlan(BaseModel):
     two_minute_step: str
     done_for_you: str
     nudge: str
+    prism_analysis: Optional[dict] = None
+
+
+class AnalyzeRequest(BaseModel):
+    task: str = Field(min_length=1)
+
+    @field_validator("task")
+    @classmethod
+    def task_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+
+class TranslateRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    source_language_code: str = "auto"
+    target_language_code: str = "en-IN"
+
+    @field_validator("text", "source_language_code", "target_language_code")
+    @classmethod
+    def values_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
 
 
 class SpeakRequest(BaseModel):
@@ -68,7 +104,18 @@ def health() -> dict[str, str]:
 @app.post("/unblock", response_model=UnblockPlan)
 def unblock(request: UnblockRequest) -> UnblockPlan:
     try:
-        return UnblockPlan(**generate_unblock_plan(request.task, request.mood))
+        if request.mood == "auto":
+            # These independent Sarvam calls run together; wait for both rather
+            # than making the user pay the sum of their network round trips.
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                prism_future = executor.submit(analyze_task_state, request.task)
+                plan_future = executor.submit(generate_unblock_plan, request.task, "auto")
+                prism_analysis = prism_future.result()
+                plan = plan_future.result()
+        else:
+            prism_analysis = None
+            plan = generate_unblock_plan(request.task, request.mood)
+        return UnblockPlan(**plan, prism_analysis=prism_analysis)
     except MissingSarvamAPIKey:
         raise HTTPException(
             status_code=503,
@@ -81,6 +128,27 @@ def unblock(request: UnblockRequest) -> UnblockPlan:
         ) from None
 
 
+@app.post("/analyze")
+def analyze(request: AnalyzeRequest) -> dict:
+    return analyze_task_state(request.task)
+
+
+@app.post("/translate")
+def translate(request: TranslateRequest) -> dict[str, str]:
+    if request.source_language_code != "auto" and request.source_language_code not in SUPPORTED_LANGUAGES:
+        raise HTTPException(status_code=400, detail="Unsupported source language code.")
+    if request.target_language_code not in SUPPORTED_LANGUAGES:
+        raise HTTPException(status_code=400, detail="Unsupported target language code.")
+    try:
+        return translate_text(
+            request.text,
+            request.source_language_code,
+            request.target_language_code,
+        )
+    except MissingSarvamAPIKey:
+        raise HTTPException(status_code=503, detail="SARVAM_API_KEY is missing. Set it in the project .env file.") from None
+    except SarvamCallError:
+        raise HTTPException(status_code=502, detail="Sarvam could not translate this text. Please try again.") from None
 @app.post("/transcribe")
 async def transcribe(
     file: UploadFile = File(...),
@@ -96,10 +164,21 @@ async def transcribe(
             status_code=500,
             detail="SARVAM_API_KEY is missing. Set it in the project .env file.",
         ) from None
-    except SarvamCallError:
+    except SarvamCallError as exc:
+        status_code = getattr(exc.__cause__, "status_code", None)
+        if status_code in (400, 422):
+            detail = "Sarvam rejected the audio. Record less than 30 seconds, use a supported format, and select the spoken language."
+        elif status_code in (401, 403):
+            detail = "Sarvam rejected the API credentials or speech-to-text access (HTTP 401/403). Check the key and account access."
+        elif status_code == 429:
+            detail = "Sarvam speech-to-text is rate limited. Wait a moment and try again."
+        elif status_code is not None:
+            detail = f"Sarvam speech-to-text returned HTTP {status_code}. Please try again shortly."
+        else:
+            detail = "Could not reach Sarvam speech-to-text. Check the connection and try a short recording again."
         raise HTTPException(
-            status_code=500,
-            detail="Sarvam could not transcribe this audio. Please try again.",
+            status_code=502,
+            detail=detail,
         ) from None
 
 

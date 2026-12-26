@@ -1,6 +1,7 @@
 fastapi
-uvicorn
-sarvamai
+uvicorn[standard]
+sarvamai>=0.1.43
 python-dotenv
 pydantic
 python-multipart
+httpx
