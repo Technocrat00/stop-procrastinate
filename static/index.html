@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d13">
+  <title>Unblock Me — one small step</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0d13;
+      --panel: #12151e;
+      --panel-soft: #171a24;
+      --line: rgba(255,255,255,.075);
+      --text: #f5f4f2;
+      --muted: #9295a3;
+      --violet: #a18bff;
+      --mint: #9ce8c8;
+      --coral: #ff9c87;
+      --shadow: 0 26px 80px rgba(0,0,0,.28);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
+      color: var(--text);
+      background:
+        radial-gradient(ellipse at 8% 0%, rgba(111,82,200,.13), transparent 31rem),
+        radial-gradient(ellipse at 92% 19%, rgba(76,164,135,.08), transparent 28rem),
+        var(--bg);
+    }
+    button, textarea { font: inherit; }
+    button { color: inherit; }
+    .shell { width: min(1160px, calc(100% - 48px)); margin: 0 auto; }
+    header {
+      height: 88px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--text); }
+    .brand-mark {
+      width: 36px; height: 36px; display: grid; place-items: center; border-radius: 12px;
+      color: #15111f; background: linear-gradient(135deg, #c3b6ff, #8b75f4);
+      font-size: 19px; font-weight: 850; box-shadow: 0 5px 24px rgba(161,139,255,.23);
+    }
+    .brand-name { font-size: 15px; font-weight: 740; letter-spacing: -.035em; }
+    .brand-sub { margin-top: 2px; color: var(--muted); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+    .top-note { display: flex; align-items: center; gap: 9px; color: #b7b8c2; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 14px rgba(156,232,200,.7); }
+    main { padding: 48px 0 66px; }
+    .eyebrow { color: var(--violet); font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+    .page-heading { max-width: 650px; margin: 12px 0 34px; font-size: clamp(30px, 4vw, 43px); line-height: 1.11; letter-spacing: -.055em; font-weight: 650; }
+    .page-heading span { color: #a9a5b4; }
+    .workspace { display: grid; grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr); gap: 18px; align-items: start; }
+    .panel { background: linear-gradient(150deg, rgba(255,255,255,.025), transparent 44%), var(--panel); border: 1px solid var(--line); border-radius: 22px; box-shadow: var(--shadow); }
+    .input-panel { padding: 25px; }
+    .section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .section-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.02em; }
+    .section-hint { color: var(--muted); font-size: 11px; }
+    .mic-wrap { display: grid; justify-items: center; padding: 29px 0 22px; }
+    .mic-button {
+      position: relative; display: grid; place-items: center; width: 126px; height: 126px; border: 1px solid rgba(190,177,255,.35);
+      border-radius: 50%; background: radial-gradient(circle at 50% 38%, #7560ce, #413276 72%); color: white;
+      box-shadow: 0 0 0 10px rgba(161,139,255,.045), 0 0 0 21px rgba(161,139,255,.025), 0 14px 44px rgba(94,70,180,.28);
+      cursor: pointer; touch-action: none; transition: transform .18s ease, filter .18s ease, box-shadow .2s ease;
+    }
+    .mic-button:hover { transform: translateY(-2px); filter: brightness(1.12); }
+    .mic-button:active, .mic-button.is-recording { transform: scale(.97); filter: brightness(1.22); box-shadow: 0 0 0 10px rgba(255,156,135,.07), 0 0 0 21px rgba(255,156,135,.035), 0 14px 44px rgba(170,83,75,.25); }
+    .mic-button.is-recording { border-color: rgba(255,156,135,.7); background: radial-gradient(circle at 50% 38%, #e28d83, #803f55 75%); }
+    .mic-button svg { width: 33px; height: 33px; stroke: currentColor; }
+    .mic-label { margin-top: 21px; font-size: 14px; font-weight: 650; }
+    .mic-help { margin-top: 5px; color: var(--muted); font-size: 11px; text-align: center; }
+    .status-line { min-height: 16px; margin-top: 9px; color: var(--mint); font-size: 11px; text-align: center; }
+    .divider { display: flex; align-items: center; gap: 11px; margin: 5px 0 13px; color: #747784; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
+    .divider::before, .divider::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+    textarea {
+      width: 100%; min-height: 91px; resize: vertical; padding: 14px 15px; border: 1px solid rgba(255,255,255,.09); border-radius: 13px;
+      outline: none; color: var(--text); background: #0e1017; font-size: 13px; line-height: 1.55; transition: border-color .18s ease;
+    }
+    textarea::placeholder { color: #666a78; }
+    textarea:focus { border-color: rgba(161,139,255,.56); }
+    .mood-row { margin-top: 19px; }
+    .small-label { color: #a4a5b0; font-size: 11px; font-weight: 600; }
+    .moods { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .mood-pill {
+      padding: 8px 11px; border: 1px solid rgba(255,255,255,.075); border-radius: 99px; color: #b5b6c0; background: #171a23;
+      font-size: 11px; cursor: pointer; transition: .16s ease;
+    }
+    .mood-pill:hover { border-color: rgba(161,139,255,.35); color: var(--text); }
+    .mood-pill[aria-pressed="true"] { border-color: rgba(161,139,255,.42); color: #d5cdff; background: rgba(130,108,226,.16); }
+    .primary-button {
+      display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 48px; margin-top: 22px;
+      border: 0; border-radius: 12px; color: #171321; background: linear-gradient(100deg, #c0b3ff, #a18bff 58%, #91dabb);
+      font-size: 13px; font-weight: 760; letter-spacing: -.01em; cursor: pointer; box-shadow: 0 8px 25px rgba(139,120,231,.18); transition: transform .16s ease, filter .16s ease;
+    }
+    .primary-button:hover { transform: translateY(-1px); filter: brightness(1.07); }
+    button:disabled { opacity: .55; cursor: wait; transform: none; }
+    .right-stack { display: grid; gap: 16px; }
+    .plan-panel { padding: 25px; }
+    .plan-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+    .plan-heading h2 { margin: 0; font-size: 17px; letter-spacing: -.025em; }
+    .plan-heading p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+    .sparkle { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 12px; color: var(--mint); background: rgba(156,232,200,.09); font-size: 17px; }
+    .plan-block { padding: 19px 0; border-bottom: 1px solid var(--line); }
+    .plan-block:last-of-type { border-bottom: 0; }
+    .block-label { display: flex; align-items: center; gap: 9px; color: #bdc0cb; font-size: 10px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+    .number-badge { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; color: #d2caff; background: rgba(161,139,255,.14); font-size: 10px; letter-spacing: 0; }
+    .plan-copy { margin: 11px 0 0 31px; color: #eeedf1; font-size: 14px; line-height: 1.6; }
+    .draft-box { position: relative; margin: 12px 0 0 31px; padding: 14px 15px; border: 1px solid rgba(255,255,255,.06); border-radius: 12px; color: #c9c9d1; background: #0e1017; font-size: 12px; line-height: 1.65; white-space: pre-wrap; }
+    .copy-button { display: inline-flex; align-items: center; gap: 6px; margin: 10px 0 0 31px; padding: 7px 10px; border: 1px solid rgba(255,255,255,.09); border-radius: 8px; color: #bfc1cc; background: transparent; font-size: 10px; cursor: pointer; }
+    .copy-button:hover { border-color: rgba(156,232,200,.35); color: var(--mint); }
+    .nudge-box { margin: 11px 0 0 31px; padding: 12px 14px; border-left: 2px solid var(--mint); border-radius: 0 9px 9px 0; color: #c9ddd4; background: rgba(156,232,200,.055); font-size: 12px; line-height: 1.55; }
+    .audio-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 43px; margin-top: 17px; border: 1px solid rgba(156,232,200,.24); border-radius: 11px; color: var(--mint); background: rgba(156,232,200,.07); font-size: 12px; font-weight: 650; cursor: pointer; transition: background .16s ease; }
+    .audio-button:hover { background: rgba(156,232,200,.12); }
+    .sprint-panel { padding: 20px 22px; display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+    .sprint-left { display: flex; align-items: center; gap: 13px; }
+    .timer-icon { display: grid; place-items: center; width: 39px; height: 39px; border-radius: 12px; color: var(--coral); background: rgba(255,156,135,.09); }
+    .sprint-title { margin: 0; font-size: 13px; font-weight: 670; }
+    .sprint-sub { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
+    .timer { min-width: 80px; color: #f5f2ed; font-variant-numeric: tabular-nums; font-size: 23px; font-weight: 680; letter-spacing: -.04em; }
+    .timer-actions { display: flex; gap: 7px; }
+    .timer-button { min-width: 67px; padding: 9px 12px; border: 1px solid rgba(255,255,255,.09); border-radius: 9px; color: #d6d5dc; background: #191c26; font-size: 10px; font-weight: 650; cursor: pointer; }
+    .timer-button.start { border-color: transparent; color: #1b1723; background: #b8aaff; }
+    .timer-button:hover { filter: brightness(1.12); }
+    .footer { display: flex; justify-content: space-between; gap: 10px; margin-top: 25px; color: #666977; font-size: 10px; }
+    .footer strong { color: #858794; font-weight: 600; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    @media (max-width: 820px) {
+      .shell { width: min(650px, calc(100% - 32px)); }
+      main { padding-top: 35px; }
+      .workspace { grid-template-columns: 1fr; }
+      .page-heading { margin-bottom: 25px; }
+    }
+    @media (max-width: 520px) {
+      header { height: 72px; }
+      .top-note { max-width: 150px; font-size: 9px; line-height: 1.5; }
+      .input-panel, .plan-panel { padding: 19px; }
+      .sprint-panel { align-items: flex-start; flex-wrap: wrap; }
+      .timer { margin-left: auto; }
+      .timer-actions { width: 100%; }
+      .timer-button { flex: 1; }
+      .footer { flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <a class="brand" href="/" aria-label="Unblock Me home">
+        <span class="brand-mark">u.</span>
+        <span><span class="brand-name">unblock me</span><span class="brand-sub">a tiny start is a start</span></span>
+      </a>
+      <div class="top-note"><span class="live-dot" aria-hidden="true"></span> Sarvam Year-End Hackathon · Resolution 05</div>
+    </header>
+
+    <main>
+      <div class="eyebrow">A little help getting unstuck</div>
+      <h1 class="page-heading">You don't need to do it all.<br><span>Just begin with one thing.</span></h1>
+
+      <div class="workspace">
+        <section class="panel input-panel" aria-labelledby="stuck-title">
+          <div class="section-head">
+            <h2 class="section-title" id="stuck-title">What's feeling stuck?</h2>
+            <span class="section-hint">No perfect wording needed</span>
+          </div>
+
+          <div class="mic-wrap">
+            <button class="mic-button" id="mic-button" type="button" aria-label="Hold to talk">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="2.5" width="6" height="12" rx="3"></rect><path d="M5.5 11.5v1a6.5 6.5 0 0 0 13 0v-1M12 19v3M9 22h6"></path>
+              </svg>
+            </button>
+            <div class="mic-label" id="mic-label">Hold to talk</div>
+            <div class="mic-help">Press and hold while you tell me what's on your mind</div>
+            <div class="status-line" id="voice-status" role="status" aria-live="polite"></div>
+          </div>
+
+          <div class="divider">or type it out</div>
+          <label class="sr-only" for="task-input">Describe the task you are putting off</label>
+          <textarea id="task-input" placeholder="I need to start my assignment, but…"></textarea>
+
+          <div class="mood-row">
+            <div class="small-label">How are you feeling?</div>
+            <div class="moods" role="group" aria-label="Choose your mood">
+              <button class="mood-pill" data-mood="overwhelmed" aria-pressed="true" type="button">😵 Overwhelmed</button>
+              <button class="mood-pill" data-mood="tired" aria-pressed="false" type="button">😴 Tired</button>
+              <button class="mood-pill" data-mood="distracted" aria-pressed="false" type="button">🌀 Distracted</button>
+              <button class="mood-pill" data-mood="anxious" aria-pressed="false" type="button">🫣 Anxious</button>
+            </div>
+          </div>
+          <button class="primary-button" id="unblock-button" type="button"><span>✦</span> Unblock Me</button>
+          <div class="status-line" id="plan-status" role="status" aria-live="polite"></div>
+        </section>
+
+        <div class="right-stack">
+          <section class="panel plan-panel" aria-labelledby="plan-title">
+            <div class="plan-heading">
+              <div><h2 id="plan-title">Your Plan</h2><p>Small, doable, and made for you.</p></div>
+              <div class="sparkle" aria-hidden="true">✦</div>
+            </div>
+
+            <div class="plan-block">
+              <div class="block-label"><span class="number-badge">01</span> 2-minute first step</div>
+              <p class="plan-copy" id="step-copy">Your first tiny step will show up here.</p>
+            </div>
+            <div class="plan-block">
+              <div class="block-label"><span class="number-badge">02</span> Done for you</div>
+              <div class="draft-box" id="draft-copy">A starter draft, outline, or checklist will be ready here.</div>
+              <button class="copy-button" id="copy-button" type="button" disabled>▢ &nbsp;Copy draft</button>
+            </div>
+            <div class="plan-block">
+              <div class="block-label"><span class="number-badge">03</span> Quick nudge</div>
+              <div class="nudge-box" id="nudge-copy">You only need enough energy for the next small thing.</div>
+            </div>
+            <button class="audio-button" id="audio-button" type="button" disabled>▶ &nbsp; Play audio <span style="opacity:.65;font-weight:450">· Bulbul</span></button>
+          </section>
+
+          <section class="panel sprint-panel" aria-label="5 minute focus sprint">
+            <div class="sprint-left">
+              <div class="timer-icon" aria-hidden="true">◷</div>
+              <div><h2 class="sprint-title">5-Min Focus Sprint</h2><p class="sprint-sub" id="timer-status">One little stretch of focus.</p></div>
+            </div>
+            <div class="timer" id="timer-display" aria-live="off">05:00</div>
+            <div class="timer-actions">
+              <button class="timer-button start" id="timer-toggle" type="button">Start sprint</button>
+              <button class="timer-button" id="timer-reset" type="button">Reset</button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <footer class="footer"><span><strong>Unblock Me</strong> · one tiny action at a time</span><span>Powered by Sarvam 105B · Saaras · Bulbul</span></footer>
+    </main>
+  </div>
+
+  <script>
+    const taskInput = document.querySelector("#task-input");
+    const micButton = document.querySelector("#mic-button");
+    const micLabel = document.querySelector("#mic-label");
+    const voiceStatus = document.querySelector("#voice-status");
+    const planStatus = document.querySelector("#plan-status");
+    const unblockButton = document.querySelector("#unblock-button");
+    const copyButton = document.querySelector("#copy-button");
+    const audioButton = document.querySelector("#audio-button");
+    let mood = "overwhelmed";
+    let currentPlan = null;
+    let holdActive = false;
+    let mediaRecorder = null;
+    let mediaStream = null;
+    let audioChunks = [];
+    let remainingSeconds = 300;
+    let timerHandle = null;
+    let audioUrl = null;
+
+    document.querySelectorAll(".mood-pill").forEach((button) => {
+      button.addEventListener("click", () => {
+        mood = button.dataset.mood;
+        document.querySelectorAll(".mood-pill").forEach((pill) => pill.setAttribute("aria-pressed", String(pill === button)));
+      });
+    });
+
+    function setVoiceState(message, recording = false) {
+      voiceStatus.textContent = message;
+      micButton.classList.toggle("is-recording", recording);
+      micLabel.textContent = recording ? "Listening… release when you're done" : "Hold to talk";
+    }
+
+    async function startRecording() {
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+        holdActive = false;
+        setVoiceState("Voice recording isn't available here. Type your task below.");
+        taskInput.focus();
+        return;
+      }
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (!holdActive) {
+          mediaStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        const preferredType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
+        mediaRecorder = preferredType ? new MediaRecorder(mediaStream, { mimeType: preferredType }) : new MediaRecorder(mediaStream);
+        audioChunks = [];
+        mediaRecorder.addEventListener("dataavailable", (event) => { if (event.data.size) audioChunks.push(event.data); });
+        mediaRecorder.addEventListener("stop", uploadRecording, { once: true });
+        mediaRecorder.start();
+        setVoiceState("Listening… release when you're done", true);
+      } catch (error) {
+        holdActive = false;
+        setVoiceState("Couldn't access your microphone. Check browser permission or type instead.");
+      }
+    }
+
+    async function uploadRecording() {
+      if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
+      const blob = new Blob(audioChunks, { type: mediaRecorder?.mimeType || "audio/webm" });
+      if (!blob.size) { setVoiceState("No audio captured. Hold the mic and try again."); return; }
+      setVoiceState("Turning your words into text…");
+      const extension = blob.type.includes("mp4") ? "m4a" : "webm";
+      const form = new FormData();
+      form.append("file", blob, `voice-note.${extension}`);
+      try {
+        const response = await fetch("/transcribe", { method: "POST", body: form });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Transcription failed.");
+        taskInput.value = data.transcript;
+        setVoiceState(data.transcript ? `Captured · ${data.language_code || "language detected"}` : "No speech found. Try again or type below.");
+      } catch (error) {
+        setVoiceState(error.message || "Couldn't transcribe that audio. Try typing instead.");
+      }
+    }
+
+    micButton.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      if (holdActive) return;
+      holdActive = true;
+      setVoiceState("Starting microphone…");
+      startRecording();
+    });
+    function stopHolding() {
+      if (!holdActive) return;
+      holdActive = false;
+      if (mediaRecorder?.state === "recording") mediaRecorder.stop();
+      else if (!mediaRecorder) setVoiceState("Release after speaking to transcribe.");
+    }
+    window.addEventListener("pointerup", stopHolding);
+    window.addEventListener("pointercancel", stopHolding);
+    micButton.addEventListener("keydown", (event) => {
+      if ((event.code === "Space" || event.code === "Enter") && !event.repeat) {
+        event.preventDefault();
+        holdActive = true;
+        setVoiceState("Starting microphone…");
+        startRecording();
+      }
+    });
+    micButton.addEventListener("keyup", (event) => {
+      if (event.code === "Space" || event.code === "Enter") stopHolding();
+    });
+
+    function setPlan(plan) {
+      currentPlan = plan;
+      document.querySelector("#step-copy").textContent = plan.two_minute_step;
+      document.querySelector("#draft-copy").textContent = plan.done_for_you;
+      document.querySelector("#nudge-copy").textContent = plan.nudge;
+      copyButton.disabled = false;
+      audioButton.disabled = false;
+    }
+
+    unblockButton.addEventListener("click", async () => {
+      const task = taskInput.value.trim();
+      if (!task) {
+        planStatus.textContent = "Tell me what you're putting off first.";
+        taskInput.focus();
+        return;
+      }
+      unblockButton.disabled = true;
+      unblockButton.innerHTML = "✦ &nbsp;Making a tiny plan…";
+      planStatus.textContent = "A small next step is on its way.";
+      try {
+        const response = await fetch("/unblock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ task, mood }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Couldn't make a plan.");
+        setPlan(data);
+        planStatus.textContent = "Your plan is ready. Keep it small.";
+      } catch (error) {
+        planStatus.textContent = error.message || "Something went wrong. Please try again.";
+      } finally {
+        unblockButton.disabled = false;
+        unblockButton.innerHTML = "<span>✦</span> Unblock Me";
+      }
+    });
+
+    copyButton.addEventListener("click", async () => {
+      if (!currentPlan) return;
+      try {
+        await navigator.clipboard.writeText(currentPlan.done_for_you);
+        copyButton.textContent = "✓  Copied";
+        window.setTimeout(() => { copyButton.innerHTML = "▢ &nbsp;Copy draft"; }, 1500);
+      } catch (error) {
+        planStatus.textContent = "Clipboard access was blocked by your browser.";
+      }
+    });
+
+    audioButton.addEventListener("click", async () => {
+      if (!currentPlan) return;
+      audioButton.disabled = true;
+      audioButton.textContent = "◌  Making audio…";
+      try {
+        const text = `${currentPlan.two_minute_step} ${currentPlan.done_for_you} ${currentPlan.nudge}`;
+        const response = await fetch("/speak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, language_code: "en-IN" }),
+        });
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.detail || "Couldn't make audio.");
+        }
+        const blob = await response.blob();
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        audioUrl = URL.createObjectURL(blob);
+        const player = new Audio(audioUrl);
+        player.addEventListener("ended", () => URL.revokeObjectURL(audioUrl), { once: true });
+        await player.play();
+      } catch (error) {
+        planStatus.textContent = error.message || "Audio playback failed.";
+      } finally {
+        audioButton.disabled = false;
+        audioButton.innerHTML = "▶ &nbsp; Play audio <span style=\"opacity:.65;font-weight:450\">· Bulbul</span>";
+      }
+    });
+
+    function renderTimer() {
+      const minutes = Math.floor(remainingSeconds / 60).toString().padStart(2, "0");
+      const seconds = (remainingSeconds % 60).toString().padStart(2, "0");
+      document.querySelector("#timer-display").textContent = `${minutes}:${seconds}`;
+    }
+    const timerToggle = document.querySelector("#timer-toggle");
+    const timerStatus = document.querySelector("#timer-status");
+    timerToggle.addEventListener("click", () => {
+      if (timerHandle) {
+        window.clearInterval(timerHandle);
+        timerHandle = null;
+        timerToggle.textContent = "Resume";
+        timerStatus.textContent = "Paused. Come back when you're ready.";
+        return;
+      }
+      if (remainingSeconds <= 0) return;
+      timerToggle.textContent = "Pause";
+      timerStatus.textContent = "Just this one thing. You've got this.";
+      timerHandle = window.setInterval(() => {
+        remainingSeconds -= 1;
+        renderTimer();
+        if (remainingSeconds <= 0) {
+          window.clearInterval(timerHandle);
+          timerHandle = null;
+          timerToggle.textContent = "Done";
+          timerToggle.disabled = true;
+          timerStatus.textContent = "Sprint complete. Take a breath.";
+        }
+      }, 1000);
+    });
+    document.querySelector("#timer-reset").addEventListener("click", () => {
+      if (timerHandle) window.clearInterval(timerHandle);
+      timerHandle = null;
+      remainingSeconds = 300;
+      renderTimer();
+      timerToggle.disabled = false;
+      timerToggle.textContent = "Start sprint";
+      timerStatus.textContent = "One little stretch of focus.";
+    });
+  </script>
+</body>
+</html>

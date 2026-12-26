@@ -19,11 +19,14 @@ class SarvamCallError(Exception):
     """Raised when Sarvam fails or returns an unusable plan."""
 
 
-def generate_unblock_plan(task: str, mood: str) -> dict[str, str]:
+def get_sarvam_client() -> SarvamAI:
     api_key = os.getenv("SARVAM_API_KEY", "").strip().strip("\"'")
     if not api_key or api_key.lower() == "your_key_here":
         raise MissingSarvamAPIKey
+    return SarvamAI(api_subscription_key=api_key)
 
+
+def generate_unblock_plan(task: str, mood: str) -> dict[str, str]:
     system_prompt = """You are Unblock Me, a concise, practical anti-procrastination buddy.
 Match the user's language, including English, Hindi, Hinglish, Kannada, or Kanglish.
 Adapt your tone to their mood: be gentle if they are tired or burnt out, and direct if they are distracted.
@@ -34,14 +37,31 @@ Return only one valid JSON object with exactly these string keys:
 Do not add markdown, explanations, or any other keys."""
 
     try:
-        client = SarvamAI(api_subscription_key=api_key)
+        client = get_sarvam_client()
         response = client.chat.completions_v2(
-            model="sarvam-105b",
+            model="sarvam-105b-conversations",
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": f"Task: {task}\nMood or excuse: {mood}"},
             ],
             max_tokens=512,
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "unblock_plan",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "two_minute_step": {"type": "string"},
+                            "done_for_you": {"type": "string"},
+                            "nudge": {"type": "string"},
+                        },
+                        "required": ["two_minute_step", "done_for_you", "nudge"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
         )
         content = response.choices[0].message.content
         if not content:
@@ -54,5 +74,7 @@ Do not add markdown, explanations, or any other keys."""
         ):
             raise ValueError("Sarvam returned an invalid plan shape")
         return plan
+    except MissingSarvamAPIKey:
+        raise
     except Exception as exc:
         raise SarvamCallError from exc

@@ -1,0 +1,52 @@
+import base64
+
+from services.sarvam_llm import (
+    MissingSarvamAPIKey,
+    SarvamCallError,
+    get_sarvam_client,
+)
+
+
+def transcribe_audio(
+    file_bytes: bytes,
+    filename: str,
+    language_code: str = "unknown",
+) -> dict[str, str]:
+    if not file_bytes:
+        raise ValueError("Audio file is empty.")
+
+    try:
+        response = get_sarvam_client().speech_to_text.transcribe(
+            file=(filename or "audio.wav", file_bytes),
+            model="saaras:v4",
+            mode="codemix",
+            language_code=language_code,
+        )
+        return {
+            "transcript": response.transcript,
+            "language_code": response.language_code or language_code,
+        }
+    except MissingSarvamAPIKey:
+        raise
+    except Exception as exc:
+        raise SarvamCallError from exc
+
+
+def text_to_speech(text: str, language_code: str = "en-IN") -> bytes:
+    if not text.strip():
+        raise ValueError("Text must not be empty.")
+
+    try:
+        response = get_sarvam_client().text_to_speech.convert(
+            text=text,
+            language_code=language_code,
+            model="bulbul:v4-flash",
+            output_audio_codec="wav",
+        )
+        if not response.audios or not response.audios[0]:
+            raise ValueError("Sarvam returned empty audio.")
+        return base64.b64decode(response.audios[0], validate=True)
+    except MissingSarvamAPIKey:
+        raise
+    except Exception as exc:
+        raise SarvamCallError from exc

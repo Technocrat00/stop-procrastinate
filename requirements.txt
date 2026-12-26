@@ -3,3 +3,4 @@ uvicorn
 sarvamai
 python-dotenv
 pydantic
+python-multipart
