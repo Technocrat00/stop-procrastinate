@@ -15,6 +15,7 @@ const translationLanguages = [
 
 type Props = {
   plan: Plan | null;
+  languageCode: string;
   onPlay: () => void;
   onMidpoint: () => void;
   onSprintActiveChange: (active: boolean) => void;
@@ -22,10 +23,10 @@ type Props = {
   onStepCompleted: () => void;
 };
 
-export default function PlanCard({ plan, onPlay, onMidpoint, onSprintActiveChange, onSprintFinished, onStepCompleted }: Props) {
+export default function PlanCard({ plan, languageCode, onPlay, onMidpoint, onSprintActiveChange, onSprintFinished, onStepCompleted }: Props) {
   const [copied, setCopied] = useState(false);
   const [draft, setDraft] = useState("");
-  const [targetLanguage, setTargetLanguage] = useState("en-IN");
+  const [targetLanguage, setTargetLanguage] = useState(languageCode);
   const [translating, setTranslating] = useState(false);
   const [translateError, setTranslateError] = useState("");
   const [stepCompleted, setStepCompleted] = useState(false);
@@ -33,9 +34,10 @@ export default function PlanCard({ plan, onPlay, onMidpoint, onSprintActiveChang
 
   useEffect(() => {
     setDraft(plan?.done_for_you ?? "");
+    setTargetLanguage(languageCode);
     setTranslateError("");
     setStepCompleted(false);
-  }, [plan]);
+  }, [languageCode, plan]);
 
   function completeStep() {
     if (stepCompleted) return;

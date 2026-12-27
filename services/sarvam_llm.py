@@ -26,9 +26,25 @@ def get_sarvam_client() -> SarvamAI:
     return SarvamAI(api_subscription_key=api_key)
 
 
-def generate_unblock_plan(task: str, mood: str) -> dict[str, str]:
-    system_prompt = """You are Unblock Me, a concise, practical anti-procrastination buddy.
-Match the user's language, including English, Hindi, Hinglish, Kannada, or Kanglish.
+LANGUAGE_NAMES = {
+    "en-IN": "English",
+    "hi-IN": "Hindi",
+    "kn-IN": "Kannada",
+    "ta-IN": "Tamil",
+    "te-IN": "Telugu",
+    "ml-IN": "Malayalam",
+    "mr-IN": "Marathi",
+    "bn-IN": "Bengali",
+    "gu-IN": "Gujarati",
+    "pa-IN": "Punjabi",
+    "od-IN": "Odia",
+}
+
+
+def generate_unblock_plan(task: str, mood: str, language_code: str = "en-IN") -> dict[str, str]:
+    language_name = LANGUAGE_NAMES.get(language_code, "English")
+    system_prompt = f"""You are Unblock Me, a concise, practical anti-procrastination buddy.
+Write every value in the JSON response only in {language_name} ({language_code}). Do not switch to English just because the user's task is written in English. Keep product names and proper nouns as written. If the selected language commonly uses English technical terms, use only terms that are natural in that language.
 Adapt your tone to their mood: be gentle if they are tired or burnt out, and direct if they are distracted.
 If the supplied mood is "auto", infer the likely mood from the task description and adapt your tone accordingly.
 Return only one valid JSON object with exactly these string keys:
@@ -43,7 +59,7 @@ Do not add markdown, explanations, or any other keys."""
             model="sarvam-105b-conversations",
             messages=[
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Task: {task}\nMood or excuse: {mood}"},
+                {"role": "user", "content": f"Selected response language: {language_name} ({language_code})\nTask: {task}\nMood or excuse: {mood}"},
             ],
             max_tokens=512,
             response_format={

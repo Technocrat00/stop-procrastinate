@@ -5,8 +5,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import MuseAvatar from "@/components/MuseAvatar";
 import PlanCard from "@/components/PlanCard";
 import { createPlan, speakText, transcribeAudio } from "@/lib/api";
-import { playChime, playLevelUp, playPop, setSoundsMuted } from "@/lib/sounds";
-import type { HistoryEntry, Mood, MuseState, Plan } from "@/lib/types";
+import { playChime, playLevelUp, playPop, playRobotChirp, setSoundsMuted } from "@/lib/sounds";
+import type { HistoryEntry, Mood, MuseState, Plan, Speaker } from "@/lib/types";
 
 type DailyStats = { day: string; unblocked: number; focusedSeconds: number };
 
@@ -16,6 +16,12 @@ function localDayKey() {
 }
 
 const DAILY_KEY = "unblock-me-daily-v1";
+
+const voicePresets: { label: string; speaker: Speaker }[] = [
+  { label: "Calm (Eve)", speaker: "ishita_enhi_companion" },
+  { label: "Energetic", speaker: "sanchita_en_companion" },
+  { label: "Warm (Male)", speaker: "shubh_enhi_companion" },
+];
 
 const languages = [
   ["English", "en-IN"], ["हिन्दी", "hi-IN"], ["ಕನ್ನಡ", "kn-IN"], ["தமிழ்", "ta-IN"], ["తెలుగు", "te-IN"],
@@ -53,9 +59,11 @@ const moods: { id: Mood; label: string; symbol: string }[] = [
 const HISTORY_KEY = "unblock-me-history-v1";
 
 export default function Home() {
+  const [stage, setStage] = useState<"onboarding" | "greeting" | "workspace">("onboarding");
   const [task, setTask] = useState("");
   const [mood, setMood] = useState<Mood>("auto");
   const [language, setLanguage] = useState("en-IN");
+  const [speaker, setSpeaker] = useState<Speaker>("ishita_enhi_companion");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -73,6 +81,10 @@ export default function Home() {
   const [dailyStats, setDailyStats] = useState<DailyStats>({ day: localDayKey(), unblocked: 0, focusedSeconds: 0 });
   const [soundsMuted, setSoundsMutedState] = useState(false);
   const [toast, setToast] = useState("");
+  const [gaze, setGaze] = useState({ x: 0, y: 0 });
+  const [entryLanded, setEntryLanded] = useState(false);
+  const [entryBlink, setEntryBlink] = useState(false);
+  const [entrySmile, setEntrySmile] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
@@ -81,25 +93,62 @@ export default function Home() {
   const greetingAudioRef = useRef<HTMLAudioElement | null>(null);
   const greetingCacheRef = useRef<Map<string, Promise<string>>>(new Map());
   const greetingAttemptRef = useRef(0);
+  const greetingHoverTimerRef = useRef<number | null>(null);
+  const introChirpPlayedRef = useRef(false);
+  const introChirpPendingRef = useRef(false);
 
-  const getGreetingAudioUrl = useCallback((languageCode: string) => {
-    const cached = greetingCacheRef.current.get(languageCode);
-    if (cached) return cached;
-
-    const greeting = greetings[languageCode] ?? greetings["en-IN"];
-    const request = speakText(greeting, languageCode)
-      .then((blob) => URL.createObjectURL(blob))
-      .catch((error) => {
-        greetingCacheRef.current.delete(languageCode);
-        throw error;
-      });
-    greetingCacheRef.current.set(languageCode, request);
-    return request;
+  useEffect(() => {
+    // Browsers that allow synthesized audio on load can play Eve's tiny hello;
+    // the language and Eve buttons also retry it from a user gesture.
+    try {
+      const savedMuted = localStorage.getItem("unblock-me-sounds-muted") === "true";
+      setSoundsMuted(savedMuted);
+      if (!savedMuted) void playRobotChirp();
+    } catch { /* Audio can be unavailable in some browsers. */ }
   }, []);
 
   useEffect(() => {
+    if (stage !== "onboarding") return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const landedAt = reducedMotion ? 450 : 1400;
+    const land = window.setTimeout(() => setEntryLanded(true), landedAt);
+    const firstBlinkOn = reducedMotion ? undefined : window.setTimeout(() => setEntryBlink(true), 1280);
+    const firstBlinkOff = reducedMotion ? undefined : window.setTimeout(() => setEntryBlink(false), 1335);
+    const secondBlinkOn = reducedMotion ? undefined : window.setTimeout(() => setEntryBlink(true), 1385);
+    const secondBlinkOff = reducedMotion ? undefined : window.setTimeout(() => {
+      setEntryBlink(false);
+      setEntrySmile(true);
+    }, 1435);
+    const smileOff = reducedMotion ? undefined : window.setTimeout(() => setEntrySmile(false), 1640);
+    return () => {
+      window.clearTimeout(land);
+      if (firstBlinkOn !== undefined) window.clearTimeout(firstBlinkOn);
+      if (firstBlinkOff !== undefined) window.clearTimeout(firstBlinkOff);
+      if (secondBlinkOn !== undefined) window.clearTimeout(secondBlinkOn);
+      if (secondBlinkOff !== undefined) window.clearTimeout(secondBlinkOff);
+      if (smileOff !== undefined) window.clearTimeout(smileOff);
+    };
+  }, [stage]);
+
+  const getGreetingAudioUrl = useCallback((languageCode: string) => {
+    const cacheKey = `${languageCode}:${speaker}`;
+    const cached = greetingCacheRef.current.get(cacheKey);
+    if (cached) return cached;
+
+    const greeting = greetings[languageCode] ?? greetings["en-IN"];
+    const request = speakText(greeting, languageCode, speaker)
+      .then((blob) => URL.createObjectURL(blob))
+      .catch((error) => {
+        greetingCacheRef.current.delete(cacheKey);
+        throw error;
+      });
+    greetingCacheRef.current.set(cacheKey, request);
+    return request;
+  }, [speaker]);
+
+  useEffect(() => {
     void getGreetingAudioUrl(language).catch(() => undefined);
-  }, [getGreetingAudioUrl, language]);
+  }, [getGreetingAudioUrl, language, speaker]);
 
   useEffect(() => () => {
     greetingAttemptRef.current += 1;
@@ -157,6 +206,66 @@ export default function Home() {
     window.setTimeout(() => setToast(""), 4800);
   }, []);
 
+  const playIntroChirpOnce = useCallback(() => {
+    if (introChirpPlayedRef.current || introChirpPendingRef.current) return;
+    introChirpPendingRef.current = true;
+    void playRobotChirp(true).then((started) => {
+      introChirpPlayedRef.current = started;
+      introChirpPendingRef.current = false;
+    }).catch(() => {
+      introChirpPendingRef.current = false;
+    });
+  }, []);
+
+  const finishIntroGreeting = useCallback(() => {
+    greetingAttemptRef.current += 1;
+    greetingAudioRef.current?.pause();
+    greetingAudioRef.current = null;
+    setGreetingPlaying(false);
+    setGreetingCaption("");
+    setSpeaking(false);
+    setHasGreeted(true);
+    setStage("workspace");
+  }, []);
+
+  const chooseLanguage = useCallback((languageCode: string) => {
+    playIntroChirpOnce();
+    setLanguage(languageCode);
+    setHasGreeted(true);
+    setStage("greeting");
+    setGreetingPlaying(true);
+    setSpeaking(true);
+    const greeting = greetings[languageCode] ?? greetings["en-IN"];
+    setGreetingCaption(greeting);
+    const attempt = ++greetingAttemptRef.current;
+
+    void getGreetingAudioUrl(languageCode).then(async (audioUrl) => {
+      if (attempt !== greetingAttemptRef.current) return;
+      const audio = new Audio(audioUrl);
+      greetingAudioRef.current = audio;
+      audio.onended = () => {
+        if (attempt === greetingAttemptRef.current) finishIntroGreeting();
+      };
+      audio.onerror = () => {
+        if (attempt !== greetingAttemptRef.current) return;
+        notify("Eve couldn’t play the greeting. You can continue and start anytime.");
+        finishIntroGreeting();
+      };
+      try {
+        await audio.play();
+      } catch {
+        if (attempt === greetingAttemptRef.current) {
+          notify("Eve couldn’t play the greeting. You can continue and start anytime.");
+          finishIntroGreeting();
+        }
+      }
+    }).catch((error: unknown) => {
+      if (attempt !== greetingAttemptRef.current) return;
+      notify(error instanceof Error ? error.message : "Eve couldn’t load her greeting.");
+      finishIntroGreeting();
+    });
+  }, [finishIntroGreeting, getGreetingAudioUrl, notify, playIntroChirpOnce]);
+
   const museState: MuseState = useMemo(() => {
     if (speaking) return "speaking";
     if (working) return "thinking";
@@ -174,7 +283,7 @@ export default function Home() {
     if (!text.trim()) return;
     try {
       audioRef.current?.pause();
-      const audioBlob = await speakText(text, language);
+      const audioBlob = await speakText(text, language, speaker);
       const audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
       audioRef.current = audio;
@@ -193,7 +302,7 @@ export default function Home() {
       setSpeaking(false);
       notify(error instanceof Error ? error.message : "Couldn’t generate audio right now.");
     }
-  }, [language, notify]);
+  }, [language, notify, speaker]);
 
   const saveHistory = useCallback((entry: HistoryEntry) => {
     setHistory((current) => {
@@ -212,16 +321,16 @@ export default function Home() {
     setWorking(true);
     setToast("");
     try {
-      const result = await createPlan(nextTask.trim(), nextMood);
+      const result = await createPlan(nextTask.trim(), nextMood, language);
       setPlan(result);
-      saveHistory({ id: crypto.randomUUID(), task: nextTask.trim(), mood: nextMood, plan: result, createdAt: new Date().toISOString() });
+      saveHistory({ id: crypto.randomUUID(), task: nextTask.trim(), mood: nextMood, languageCode: language, plan: result, createdAt: new Date().toISOString() });
       if (autoSpeak) void playSpeech(`${result.nudge} ${result.two_minute_step}`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Couldn’t make a plan just now.");
     } finally {
       setWorking(false);
     }
-  }, [task, mood, autoSpeak, notify, playSpeech, saveHistory]);
+  }, [task, mood, language, autoSpeak, notify, playSpeech, saveHistory]);
 
   const startRecording = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -286,7 +395,11 @@ export default function Home() {
     }
   }, [recording, working, speaking, startRecording]);
 
-  const handleEveTap = useCallback(async () => {
+  const handleEveTap = useCallback(() => {
+    if (stage === "greeting") {
+      finishIntroGreeting();
+      return;
+    }
     if (greetingPlaying) {
       greetingAttemptRef.current += 1;
       greetingAudioRef.current?.pause();
@@ -302,52 +415,8 @@ export default function Home() {
       return;
     }
     if (working || speaking) return;
-    if (hasGreeted) {
-      void startRecording();
-      return;
-    }
-
-    setHasGreeted(true);
-    setGreetingPlaying(true);
-    setSpeaking(true);
-    const greeting = greetings[language] ?? greetings["en-IN"];
-    setGreetingCaption(greeting);
-    const attempt = ++greetingAttemptRef.current;
-
-    try {
-      const audioUrl = await getGreetingAudioUrl(language);
-      if (attempt !== greetingAttemptRef.current) return;
-      const audio = new Audio(audioUrl);
-      greetingAudioRef.current = audio;
-      audio.onended = () => {
-        if (attempt !== greetingAttemptRef.current) return;
-        greetingAttemptRef.current += 1;
-        greetingAudioRef.current = null;
-        setGreetingPlaying(false);
-        setGreetingCaption("");
-        setSpeaking(false);
-        void startRecording();
-      };
-      audio.onerror = () => {
-        if (attempt !== greetingAttemptRef.current) return;
-        greetingAttemptRef.current += 1;
-        greetingAudioRef.current = null;
-        setGreetingPlaying(false);
-        setGreetingCaption("");
-        setSpeaking(false);
-        notify("Eve couldn’t play the greeting, so you can start talking now.");
-        void startRecording();
-      };
-      await audio.play();
-    } catch (error) {
-      if (attempt !== greetingAttemptRef.current) return;
-      setGreetingPlaying(false);
-      setGreetingCaption("");
-      setSpeaking(false);
-      notify(error instanceof Error ? error.message : "Eve couldn’t load her greeting.");
-      void startRecording();
-    }
-  }, [getGreetingAudioUrl, greetingPlaying, hasGreeted, language, notify, recording, speaking, startRecording, toggleRecording, working]);
+    if (hasGreeted) void startRecording();
+  }, [finishIntroGreeting, greetingPlaying, hasGreeted, recording, speaking, stage, startRecording, toggleRecording, working]);
 
   const finishSprint = useCallback(() => {
     playLevelUp();
@@ -382,6 +451,7 @@ export default function Home() {
   const restoreEntry = (entry: HistoryEntry) => {
     setTask(entry.task);
     setMood(entry.mood);
+    if (entry.languageCode) setLanguage(entry.languageCode);
     setPlan(entry.plan);
     setStepComplete(false);
     setSprintComplete(false);
@@ -389,7 +459,8 @@ export default function Home() {
   };
 
   return (
-    <main className={`relative isolate mx-auto min-h-screen max-w-[1320px] px-4 pb-10 sm:px-7 lg:px-10 ${sprintActive ? "energy-sprint" : ""}`}>
+    <AnimatePresence>
+      {stage === "workspace" ? <motion.main key="workspace" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.35 }} className={`relative isolate mx-auto min-h-screen max-w-[1320px] px-4 pb-10 sm:px-7 lg:px-10 ${sprintActive ? "energy-sprint" : ""}`}>
       <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
         <motion.div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 8%, rgba(72, 91, 184, 0.24), transparent 58%)" }} animate={{ opacity: !plan && !sprintActive ? [0.72, 1, 0.72] : 0.16, scale: !plan && !sprintActive ? [1, 1.04, 1] : 1 }} transition={{ duration: 9, repeat: !plan && !sprintActive ? Infinity : 0, ease: "easeInOut" }} />
         <motion.div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 82% 38%, rgba(205, 137, 76, 0.17), transparent 48%), radial-gradient(ellipse at 25% 42%, rgba(101, 84, 205, 0.23), transparent 56%)" }} animate={{ opacity: plan && !sprintActive ? [0.45, 0.8, 0.45] : 0 }} transition={{ duration: 5.5, repeat: plan && !sprintActive ? Infinity : 0, ease: "easeInOut" }} />
@@ -446,7 +517,9 @@ export default function Home() {
           </div>
 
           <div className="py-5 sm:py-7">
-            <MuseAvatar state={museState} mood={mood} celebrating={celebrating} disabled={working || (speaking && !greetingPlaying)} onClick={() => void handleEveTap()} />
+            <motion.div layoutId="eve-companion" transition={{ layout: { duration: 0.75, ease: [0.22, 1, 0.36, 1] } }}>
+              <MuseAvatar state={museState} mood={mood} celebrating={celebrating} disabled={working || (speaking && !greetingPlaying)} onClick={handleEveTap} />
+            </motion.div>
             {greetingCaption && <p className="mx-auto mt-3 max-w-sm text-center text-[11px] leading-5 text-indigo-100/65">{greetingCaption}</p>}
             {recording && <p className="mt-4 text-center text-[11px] text-rose-200/80"><span className="mr-2 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-rose-300" />Recording · tap Eve when you’re done</p>}
             {working && <p className="mt-4 text-center text-[11px] text-indigo-100/55">{recording ? "" : plan ? "Making room for your next step…" : "Turning that into something doable…"}</p>}
@@ -476,6 +549,7 @@ export default function Home() {
 
         <PlanCard
           plan={plan}
+          languageCode={language}
           onStepCompleted={completeFirstStep}
           onPlay={() => { if (plan) void playSpeech(`${plan.nudge} ${plan.two_minute_step}`); }}
           onMidpoint={() => { if (plan) void playSpeech(plan.nudge); }}
@@ -487,6 +561,47 @@ export default function Home() {
       <AnimatePresence>
         {toast && <motion.div role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} className="fixed bottom-5 left-1/2 z-50 w-[min(520px,calc(100vw-28px))] -translate-x-1/2 rounded-2xl border border-white/10 bg-[#141722]/95 px-4 py-3 text-center text-xs leading-5 text-white/80 shadow-2xl backdrop-blur">{toast}</motion.div>}
       </AnimatePresence>
-    </main>
+      </motion.main> : <motion.main key="intro" onPointerDownCapture={(event) => { if (!entryLanded && (event.target as HTMLElement).closest(".eve-entry-flight")) return; playIntroChirpOnce(); }} onPointerMove={(event) => setGaze({ x: Math.max(-1, Math.min(1, (event.clientX / window.innerWidth - 0.5) * 2)), y: Math.max(-1, Math.min(1, (event.clientY / window.innerHeight - 0.5) * 2)) })} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.45 }} className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-[#05060b] px-5 py-12 text-white">
+        <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden="true">
+          <motion.div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 42%, rgba(75, 89, 190, 0.28), transparent 42%), radial-gradient(ellipse at 50% 56%, rgba(34, 211, 238, 0.11), transparent 58%)" }} animate={{ opacity: [0.7, 1, 0.7], scale: [0.96, 1.04, 0.96] }} transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }} />
+          <div className="eve-entry-shade absolute inset-0 bg-black/30" />
+          <div className="absolute left-1/2 top-1/2 h-[min(78vw,720px)] w-[min(78vw,720px)] -translate-x-1/2 -translate-y-1/2 rounded-full border border-indigo-200/[0.06]" />
+        </div>
+        {stage === "onboarding" && <button type="button" onClick={() => { setHasGreeted(true); setStage("workspace"); }} className="absolute right-5 top-5 rounded-full border border-white/[0.09] px-3 py-1.5 text-[10px] text-white/45 transition hover:border-white/20 hover:text-white/80">Skip</button>}
+        <div className="w-full max-w-2xl text-center">
+          <p className={stage === "onboarding" ? "eve-intro-reveal" : "text-[10px] font-semibold uppercase tracking-[0.3em] text-indigo-100/45"}>UNBLOCK ME · YOUR CALM CORNER</p>
+          <motion.div layoutId="eve-companion" transition={{ layout: { duration: 0.75, ease: [0.22, 1, 0.36, 1] } }} className="mx-auto mt-7">
+            <div className="eve-entry-stage">
+              <div className="eve-entry-trail" aria-hidden="true" />
+              <div className="eve-entry-spotlight" aria-hidden="true" />
+              <div className="eve-entry-ring" aria-hidden="true" />
+              <div className="eve-entry-flight">
+                <div className="eve-entry-land">
+                  <div className="origin-center scale-110 sm:scale-[1.35]">
+                    <MuseAvatar state={stage === "greeting" ? "speaking" : "curious"} mood={mood} gaze={gaze} disabled={stage === "onboarding" && !entryLanded} blinkNow={stage === "onboarding" && entryBlink} entrySmile={stage === "onboarding" && entrySmile} onClick={() => { if (!entryLanded && stage === "onboarding") return; if (stage === "greeting") finishIntroGreeting(); else playIntroChirpOnce(); }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+          <AnimatePresence mode="wait">
+            {stage === "onboarding" ? <div key="pick-language" className="mt-12 sm:mt-16">
+              <p className="eve-intro-reveal text-[10px] text-cyan-100/45">Tap Eve for a little robotic hello</p>
+              <h1 className="eve-intro-reveal mt-3 text-xl font-medium tracking-[-0.02em] text-white/90 sm:text-2xl">Pick a voice &amp; language for Eve</h1>
+              <p className="eve-intro-reveal mx-auto mt-2 max-w-md text-xs leading-5 text-white/40">Eve will greet you in your chosen language, then we’ll get started together.</p>
+              <div className="eve-intro-reveal mt-5 flex flex-wrap justify-center gap-2" aria-label="Choose Eve’s voice">
+                {voicePresets.map((preset) => <button key={preset.speaker} type="button" disabled={!entryLanded} aria-pressed={speaker === preset.speaker} onClick={() => setSpeaker(preset.speaker)} className={`rounded-full border px-3.5 py-2 text-[11px] transition ${speaker === preset.speaker ? "border-indigo-200/35 bg-indigo-200/[0.1] text-white shadow-[0_0_16px_rgba(129,140,248,0.1)]" : "border-white/[0.1] bg-white/[0.025] text-white/55 hover:border-white/20 hover:text-white/85"}`}>{preset.label}</button>)}
+              </div>
+              <div className="eve-intro-reveal mx-auto mt-5 flex max-w-2xl flex-wrap justify-center gap-3">
+                {languages.map(([label, code]) => <button key={code} type="button" disabled={!entryLanded} onPointerEnter={() => { if (greetingHoverTimerRef.current !== null) window.clearTimeout(greetingHoverTimerRef.current); greetingHoverTimerRef.current = window.setTimeout(() => { void getGreetingAudioUrl(code).catch(() => undefined); }, 180); }} onPointerLeave={() => { if (greetingHoverTimerRef.current !== null) window.clearTimeout(greetingHoverTimerRef.current); greetingHoverTimerRef.current = null; }} onFocus={() => { void getGreetingAudioUrl(code).catch(() => undefined); }} onClick={() => chooseLanguage(code)} className="w-[min(46vw,170px)] rounded-full border border-white/[0.1] bg-white/[0.025] px-3 py-3 text-xs text-white/70 transition hover:-translate-y-0.5 hover:border-cyan-200/30 hover:bg-indigo-200/[0.07] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/50">{label}</button>)}
+              </div>
+            </div> : <motion.div key="greeting-caption" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mx-auto mt-12 max-w-lg">
+              <p className="text-sm leading-7 text-indigo-100/75">{greetingCaption}</p>
+              <button type="button" onClick={finishIntroGreeting} className="mt-6 rounded-full border border-indigo-200/25 bg-indigo-200/[0.08] px-5 py-2.5 text-xs font-medium text-indigo-50 transition hover:border-cyan-200/40 hover:bg-indigo-200/[0.13]">Continue</button>
+            </motion.div>}
+          </AnimatePresence>
+        </div>
+      </motion.main>}
+    </AnimatePresence>
   );
 }

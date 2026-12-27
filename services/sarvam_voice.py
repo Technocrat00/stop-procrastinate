@@ -6,6 +6,14 @@ from services.sarvam_llm import (
     get_sarvam_client,
 )
 
+BULBUL_MODEL = "bulbul:v4-flash"
+DEFAULT_BULBUL_SPEAKER = "ishita_enhi_companion"
+SUPPORTED_BULBUL_SPEAKERS = {
+    "ishita_enhi_companion",
+    "sanchita_en_companion",
+    "shubh_enhi_companion",
+}
+
 
 def transcribe_audio(
     file_bytes: bytes,
@@ -32,15 +40,22 @@ def transcribe_audio(
         raise SarvamCallError from exc
 
 
-def text_to_speech(text: str, language_code: str = "en-IN") -> bytes:
+def text_to_speech(
+    text: str,
+    language_code: str = "en-IN",
+    speaker: str = DEFAULT_BULBUL_SPEAKER,
+) -> bytes:
     if not text.strip():
         raise ValueError("Text must not be empty.")
+    if speaker not in SUPPORTED_BULBUL_SPEAKERS:
+        raise ValueError("Unsupported Bulbul speaker.")
 
     try:
         response = get_sarvam_client().text_to_speech.convert(
             text=text,
             language_code=language_code,
-            model="bulbul:v4-flash",
+            model=BULBUL_MODEL,
+            speaker=speaker,
             output_audio_codec="wav",
         )
         if not response.audios or not response.audios[0]:

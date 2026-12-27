@@ -37,6 +37,85 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 
 .subtle-scrollbar { scrollbar-color: #343748 transparent; scrollbar-width: thin; }
 
+.eve-entry-stage {
+  position: relative;
+  isolation: isolate;
+  width: max-content;
+  margin-inline: auto;
+  perspective: 900px;
+}
+
+.eve-entry-shade {
+  opacity: .38;
+  animation: eve-stage-shade 1.4s ease-out both;
+}
+
+.eve-entry-trail,
+.eve-entry-spotlight,
+.eve-entry-ring {
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  pointer-events: none;
+}
+
+.eve-entry-trail {
+  z-index: -1;
+  width: 150px;
+  height: 205px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(129, 140, 248, .38), rgba(129, 140, 248, .12) 42%, transparent 72%);
+  filter: blur(15px);
+  transform: translate(-50%, -50%) scale(.3, .72);
+  opacity: 0;
+  animation: eve-entry-trail 1.1s cubic-bezier(.16, 1, .3, 1) both;
+}
+
+.eve-entry-spotlight {
+  z-index: -2;
+  width: 285px;
+  height: 245px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(129, 140, 248, .28), rgba(99, 102, 241, .11) 42%, transparent 72%);
+  transform: translate(-50%, -50%) scale(.62);
+  opacity: .16;
+  animation: eve-entry-spotlight .38s ease-out 1.08s both;
+}
+
+.eve-entry-ring {
+  z-index: -1;
+  width: 250px;
+  height: 250px;
+  border: 1px solid rgba(165, 180, 252, .48);
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(.24);
+  opacity: 0;
+  animation: eve-entry-ring .36s ease-out 1.1s both;
+}
+
+.eve-entry-flight {
+  position: relative;
+  z-index: 1;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  animation: eve-stage-flight 1.1s cubic-bezier(.16, 1, .3, 1) both;
+}
+
+.eve-entry-land {
+  animation: eve-stage-land .3s ease-out 1.1s both;
+}
+
+.eve-intro-reveal {
+  opacity: 0;
+  animation: eve-content-reveal .18s ease-out both;
+}
+
+.eve-intro-reveal:nth-child(1) { animation-delay: 1.4s; }
+.eve-intro-reveal:nth-child(2) { animation-delay: 1.46s; }
+.eve-intro-reveal:nth-child(3) { animation-delay: 1.52s; }
+.eve-intro-reveal:nth-child(4) { animation-delay: 1.58s; }
+.eve-intro-reveal:nth-child(5) { animation-delay: 1.64s; }
+
 .energy-sprint .plan-card > div > section:not(.focus-sprint) {
   opacity: .62;
   transition: opacity .5s ease;
@@ -98,7 +177,60 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   50% { border-color: rgba(103, 232, 249, .55); }
 }
 
+@keyframes eve-stage-flight {
+  0% { opacity: 0; transform: translate3d(0, -100vh, 0) scale(.4) rotateY(0deg); }
+  8% { opacity: 1; }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1) rotateY(720deg); }
+}
+
+@keyframes eve-stage-land {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.045, .94); }
+  68% { transform: scale(.985, 1.025); }
+  100% { transform: scale(1); }
+}
+
+@keyframes eve-entry-trail {
+  0% { opacity: 0; transform: translate(-50%, -45%) scale(.25, .5); }
+  22% { opacity: .86; }
+  75% { opacity: .28; }
+  100% { opacity: 0; transform: translate(-50%, 38%) scale(1.18, .78); }
+}
+
+@keyframes eve-entry-spotlight {
+  0% { opacity: .12; transform: translate(-50%, -50%) scale(.62); }
+  100% { opacity: .88; transform: translate(-50%, -50%) scale(1); }
+}
+
+@keyframes eve-entry-ring {
+  0% { opacity: .58; transform: translate(-50%, -50%) scale(.24); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.24); }
+}
+
+@keyframes eve-content-reveal {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes eve-stage-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes eve-stage-shade {
+  from { opacity: .38; }
+  to { opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .energy-sprint .focus-sprint-running,
   .sparkle-burst i { animation-duration: .01ms; }
+  .eve-entry-flight { animation: eve-stage-fade .45s ease-out both; }
+  .eve-entry-land,
+  .eve-entry-trail,
+  .eve-entry-spotlight,
+  .eve-entry-ring { animation: none; }
+  .eve-entry-shade { animation: none; opacity: 0; }
+  .eve-intro-reveal { animation-duration: .3s; }
+  .eve-intro-reveal:nth-child(n) { animation-delay: 0s; }
 }

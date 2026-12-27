@@ -7,13 +7,17 @@ export function setSoundsMuted(value: boolean) {
 
 function getAudioContext() {
   if (typeof window === "undefined") return null;
-  if (!audioContext) audioContext = new AudioContext();
-  if (audioContext.state === "suspended") void audioContext.resume();
+  try {
+    if (!audioContext) audioContext = new AudioContext();
+    if (audioContext.state === "suspended") void audioContext.resume().catch(() => undefined);
+  } catch {
+    return null;
+  }
   return audioContext;
 }
 
-function tone(frequency: number, duration: number, startAt: number, type: OscillatorType, volume: number, endFrequency?: number) {
-  if (muted) return;
+function tone(frequency: number, duration: number, startAt: number, type: OscillatorType, volume: number, endFrequency?: number, ignoreMute = false) {
+  if (muted && !ignoreMute) return;
   const context = getAudioContext();
   if (!context) return;
 
@@ -45,4 +49,22 @@ export function playLevelUp() {
   tone(523.25, 0.34, 0, "sine", 0.035);
   tone(659.25, 0.34, 0.1, "sine", 0.035);
   tone(783.99, 0.5, 0.2, "sine", 0.04);
+}
+
+export function playRobotChirp(ignoreMute = false): Promise<boolean> {
+  if (muted && !ignoreMute) return Promise.resolve(false);
+  const context = getAudioContext();
+  if (!context) return Promise.resolve(false);
+
+  const play = () => {
+    if ((muted && !ignoreMute) || context.state !== "running") return false;
+    tone(390, 0.19, 0, "triangle", 0.12, 760, ignoreMute);
+    tone(680, 0.23, 0.16, "sine", 0.1, 1120, ignoreMute);
+    return true;
+  };
+
+  // Resume first when this was called by Eve's tap; scheduling while suspended
+  // can make the short chirp expire before the browser starts audio playback.
+  if (context.state === "running") return Promise.resolve(play());
+  return context.resume().then(play).catch(() => false);
 }

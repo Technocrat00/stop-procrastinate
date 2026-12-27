@@ -69,11 +69,12 @@ Content-Type: application/json
 
 {
   "task": "I need to start my project report but keep putting it off",
-  "mood": "auto"
+  "mood": "auto",
+  "language_code": "en-IN"
 }
 ```
 
-`mood` may be `auto`, `tired`, `overwhelmed`, `confused`, or `distracted`; it defaults to `auto`. In auto mode, Prism detects mood and priority before 105B writes the plan. The response includes the plan and `prism_analysis` with confidence probabilities. If Prism is unavailable, the API uses a clearly marked fallback and still generates the plan.
+`mood` may be `auto`, `tired`, `overwhelmed`, `confused`, or `distracted`; it defaults to `auto`. `language_code` selects the language for every generated plan field and defaults to `en-IN`. Supported codes are `en-IN`, `hi-IN`, `kn-IN`, `ta-IN`, `te-IN`, `ml-IN`, `mr-IN`, `bn-IN`, `gu-IN`, `pa-IN`, and `od-IN`. In auto mode, Prism detects mood and priority before 105B writes the plan. The response includes the plan and `prism_analysis` with confidence probabilities. If Prism is unavailable, the API uses a clearly marked fallback and still generates the plan.
 
 ```json
 {
@@ -136,11 +137,12 @@ Content-Type: application/json
 
 {
   "text": "Let us start with one small step.",
-  "language_code": "en-IN"
+  "language_code": "en-IN",
+  "speaker": "ishita_enhi_companion"
 }
 ```
 
-The response body is WAV audio (`audio/wav`). `language_code` defaults to `en-IN`.
+The backend uses `bulbul:v4-flash`; the response body is WAV audio (`audio/wav`). `language_code` defaults to `en-IN` and `speaker` defaults to the female `ishita_enhi_companion`. The frontend offers Calm (Eve), Energetic, and Warm (Male) voices using `ishita_enhi_companion`, `sanchita_en_companion`, and `shubh_enhi_companion` respectively.
 
 ## Sarvam Products Used
 

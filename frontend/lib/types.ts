@@ -1,4 +1,5 @@
 export type Mood = "auto" | "overwhelmed" | "tired" | "confused" | "distracted";
+export type Speaker = "ishita_enhi_companion" | "sanchita_en_companion" | "shubh_enhi_companion";
 
 export type PrismAnalysis = {
   detected_mood: Exclude<Mood, "auto">;
@@ -21,8 +22,9 @@ export type HistoryEntry = {
   id: string;
   task: string;
   mood: Mood;
+  languageCode?: string;
   plan: Plan;
   createdAt: string;
 };
 
-export type MuseState = "idle" | "listening" | "thinking" | "speaking" | "sprint";
+export type MuseState = "curious" | "idle" | "listening" | "thinking" | "speaking" | "sprint";

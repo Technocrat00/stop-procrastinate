@@ -1,4 +1,4 @@
-import type { Mood, Plan } from "./types";
+import type { Mood, Plan, Speaker } from "./types";
 
 const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
@@ -23,11 +23,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export function createPlan(task: string, mood: Mood): Promise<Plan> {
+export function createPlan(task: string, mood: Mood, languageCode: string): Promise<Plan> {
   return request<Plan>("/unblock", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ task, mood }),
+    body: JSON.stringify({ task, mood, language_code: languageCode }),
   });
 }
 
@@ -53,13 +53,13 @@ export function transcribeAudio(file: File, languageCode: string): Promise<{ tra
   return request("/transcribe", { method: "POST", body: form });
 }
 
-export async function speakText(text: string, languageCode: string): Promise<Blob> {
+export async function speakText(text: string, languageCode: string, speaker: Speaker): Promise<Blob> {
   let response: Response;
   try {
     response = await fetch(`${apiBaseUrl}/speak`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, language_code: languageCode }),
+      body: JSON.stringify({ text, language_code: languageCode, speaker }),
     });
   } catch {
     throw new Error(`Can't reach the backend at ${apiBaseUrl}. Check that FastAPI is running.`);

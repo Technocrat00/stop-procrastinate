@@ -11,7 +11,7 @@ from services.sarvam_llm import (
     SarvamCallError,
     generate_unblock_plan,
 )
-from services.sarvam_voice import text_to_speech, transcribe_audio
+from services.sarvam_voice import DEFAULT_BULBUL_SPEAKER, text_to_speech, transcribe_audio
 from services.sarvam_prism import analyze_task_state
 from services.sarvam_translate import SUPPORTED_LANGUAGES, translate_text
 
@@ -38,6 +38,7 @@ def home() -> dict[str, str]:
 class UnblockRequest(BaseModel):
     task: str = Field(min_length=1)
     mood: Literal["auto", "tired", "overwhelmed", "confused", "distracted"] = "auto"
+    language_code: Literal["en-IN", "hi-IN", "kn-IN", "ta-IN", "te-IN", "ml-IN", "mr-IN", "bn-IN", "gu-IN", "pa-IN", "od-IN"] = "en-IN"
 
     @field_validator("task", "mood")
     @classmethod
@@ -86,6 +87,7 @@ class TranslateRequest(BaseModel):
 class SpeakRequest(BaseModel):
     text: str = Field(min_length=1)
     language_code: str = "en-IN"
+    speaker: Literal["ishita_enhi_companion", "sanchita_en_companion", "shubh_enhi_companion"] = DEFAULT_BULBUL_SPEAKER
 
     @field_validator("text", "language_code")
     @classmethod
@@ -109,12 +111,12 @@ def unblock(request: UnblockRequest) -> UnblockPlan:
             # than making the user pay the sum of their network round trips.
             with ThreadPoolExecutor(max_workers=2) as executor:
                 prism_future = executor.submit(analyze_task_state, request.task)
-                plan_future = executor.submit(generate_unblock_plan, request.task, "auto")
+                plan_future = executor.submit(generate_unblock_plan, request.task, "auto", request.language_code)
                 prism_analysis = prism_future.result()
                 plan = plan_future.result()
         else:
             prism_analysis = None
-            plan = generate_unblock_plan(request.task, request.mood)
+            plan = generate_unblock_plan(request.task, request.mood, request.language_code)
         return UnblockPlan(**plan, prism_analysis=prism_analysis)
     except MissingSarvamAPIKey:
         raise HTTPException(
@@ -185,7 +187,7 @@ async def transcribe(
 @app.post("/speak")
 def speak(request: SpeakRequest) -> Response:
     try:
-        audio_bytes = text_to_speech(request.text, request.language_code)
+        audio_bytes = text_to_speech(request.text, request.language_code, request.speaker)
         return Response(
             content=audio_bytes,
             media_type="audio/wav",
