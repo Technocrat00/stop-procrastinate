@@ -96,6 +96,10 @@ export default function PlanCard({ plan, languageCode, onPlay, onMidpoint, onSpr
 
       {plan ? (
         <div className="flex flex-1 flex-col">
+          {plan.file_name && <div className="mt-4 self-start rounded-full border border-cyan-200/[0.16] bg-cyan-200/[0.045] px-3 py-1.5 text-[10px] text-cyan-100/70" title={plan.extracted_preview || undefined}>
+            Shredded with Sarvam Vision · <span className="font-medium text-cyan-50/85">{plan.file_name}</span>
+          </div>}
+          {plan.extracted_preview && <p className="mt-2 line-clamp-2 text-[10px] leading-4 text-white/35">Read: {plan.extracted_preview}</p>}
           {prism && <div className="mt-4 self-start rounded-full border border-indigo-200/[0.13] bg-indigo-200/[0.045] px-3 py-1.5 text-[10px] text-indigo-100/70" aria-label="Prism task analysis">
             {prism.used_fallback
               ? "Prism fallback · Overwhelmed · Break down"
@@ -124,7 +128,7 @@ export default function PlanCard({ plan, languageCode, onPlay, onMidpoint, onSpr
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-indigo-200/70">02 / A head start</p>
-                <h3 className="mt-2 text-sm font-semibold text-white">Done For You</h3>
+                <h3 className="mt-2 text-sm font-semibold text-white">Done For You{plan.file_name ? " · starter draft" : ""}</h3>
               </div>
               <button onClick={copyDraft} className="rounded-lg border border-white/10 px-3 py-2 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white">{copied ? "Copied!" : "Copy Draft"}</button>
             </div>

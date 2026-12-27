@@ -35,6 +35,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   box-shadow: 0 24px 90px rgba(0, 0, 0, .22);
 }
 
+.dread-drop-active {
+  border-color: rgba(103, 232, 249, .48) !important;
+  box-shadow: 0 24px 90px rgba(0, 0, 0, .22), 0 0 38px rgba(34, 211, 238, .14);
+}
+
 .subtle-scrollbar { scrollbar-color: #343748 transparent; scrollbar-width: thin; }
 
 .eve-entry-stage {

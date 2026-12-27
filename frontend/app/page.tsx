@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import MuseAvatar from "@/components/MuseAvatar";
 import PlanCard from "@/components/PlanCard";
-import { createPlan, speakText, transcribeAudio } from "@/lib/api";
+import { createPlan, shredDocument, speakText, transcribeAudio } from "@/lib/api";
 import { playChime, playLevelUp, playPop, playRobotChirp, setSoundsMuted } from "@/lib/sounds";
 import type { HistoryEntry, Mood, MuseState, Plan, Speaker } from "@/lib/types";
 
@@ -82,6 +82,9 @@ export default function Home() {
   const [soundsMuted, setSoundsMutedState] = useState(false);
   const [toast, setToast] = useState("");
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
+  const [fileDragActive, setFileDragActive] = useState(false);
+  const [shredding, setShredding] = useState(false);
+  const [shredAnimationFile, setShredAnimationFile] = useState("");
   const [entryLanded, setEntryLanded] = useState(false);
   const [entryBlink, setEntryBlink] = useState(false);
   const [entrySmile, setEntrySmile] = useState(false);
@@ -96,6 +99,14 @@ export default function Home() {
   const greetingHoverTimerRef = useRef<number | null>(null);
   const introChirpPlayedRef = useRef(false);
   const introChirpPendingRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const fileDragDepthRef = useRef(0);
+
+  useEffect(() => {
+    if (!shredAnimationFile) return;
+    const timer = window.setTimeout(() => setShredAnimationFile(""), 1000);
+    return () => window.clearTimeout(timer);
+  }, [shredAnimationFile]);
 
   useEffect(() => {
     // Browsers that allow synthesized audio on load can play Eve's tiny hello;
@@ -324,13 +335,83 @@ export default function Home() {
       const result = await createPlan(nextTask.trim(), nextMood, language);
       setPlan(result);
       saveHistory({ id: crypto.randomUUID(), task: nextTask.trim(), mood: nextMood, languageCode: language, plan: result, createdAt: new Date().toISOString() });
-      if (autoSpeak) void playSpeech(`${result.nudge} ${result.two_minute_step}`);
+      if (autoSpeak) void playSpeech(`${result.two_minute_step}. ${result.nudge}`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Couldn’t make a plan just now.");
     } finally {
       setWorking(false);
     }
   }, [task, mood, language, autoSpeak, notify, playSpeech, saveHistory]);
+
+  const handleShredDocument = useCallback(async (file: File) => {
+    if (working) return;
+    const extension = file.name.toLowerCase().split(".").pop();
+    if (!extension || !["pdf", "png", "jpg", "jpeg"].includes(extension)) {
+      notify("Choose a PDF, PNG, or JPG document to shred.");
+      return;
+    }
+
+    const fileName = file.name;
+    const documentTask = `Document: ${fileName}`;
+    setFileDragActive(false);
+    fileDragDepthRef.current = 0;
+    setShredAnimationFile(fileName);
+    setShredding(true);
+    setWorking(true);
+    setStepComplete(false);
+    setToast("");
+    void playRobotChirp(true);
+
+    try {
+      const result = await shredDocument(file, language);
+      const detectedMood: Mood = result.prism_analysis?.detected_mood ?? "auto";
+      setPlan(result);
+      setTask(documentTask);
+      setMood(detectedMood);
+      saveHistory({
+        id: crypto.randomUUID(),
+        task: documentTask,
+        mood: detectedMood,
+        languageCode: language,
+        plan: result,
+        createdAt: new Date().toISOString(),
+      });
+      void playSpeech(`${result.two_minute_step}. ${result.nudge}`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not shred this document.");
+    } finally {
+      setWorking(false);
+      setShredding(false);
+    }
+  }, [language, notify, playSpeech, saveHistory, working]);
+
+  const handleFileDragEnter = useCallback((event: ReactDragEvent<HTMLElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    fileDragDepthRef.current += 1;
+    setFileDragActive(true);
+  }, []);
+
+  const handleFileDragOver = useCallback((event: ReactDragEvent<HTMLElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }, []);
+
+  const handleFileDragLeave = useCallback((event: ReactDragEvent<HTMLElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    fileDragDepthRef.current = Math.max(0, fileDragDepthRef.current - 1);
+    if (fileDragDepthRef.current === 0) setFileDragActive(false);
+  }, []);
+
+  const handleFileDrop = useCallback((event: ReactDragEvent<HTMLElement>) => {
+    event.preventDefault();
+    fileDragDepthRef.current = 0;
+    setFileDragActive(false);
+    const file = event.dataTransfer.files[0];
+    if (file) void handleShredDocument(file);
+  }, [handleShredDocument]);
 
   const startRecording = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -510,19 +591,48 @@ export default function Home() {
       </section>
 
       <div className="grid items-stretch gap-4 lg:grid-cols-[0.94fr_1.06fr] lg:gap-5">
-        <section className="panel eve-panel flex flex-col rounded-[26px] p-5 sm:p-7 lg:p-8" aria-label="Tell Eve what you are putting off">
+        <section
+          className={`panel eve-panel relative flex flex-col rounded-[26px] border p-5 transition-colors sm:p-7 lg:p-8 ${fileDragActive ? "dread-drop-active" : ""}`}
+          aria-label="Tell Eve what you are putting off"
+          onDragEnter={handleFileDragEnter}
+          onDragOver={handleFileDragOver}
+          onDragLeave={handleFileDragLeave}
+          onDrop={handleFileDrop}
+        >
+          <AnimatePresence>
+            {shredAnimationFile && <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-[26px]" aria-hidden="true">
+              <motion.div
+                key={`shred-card-${shredAnimationFile}`}
+                initial={{ opacity: 0, y: 28, scale: 0.75, rotate: 2 }}
+                animate={{ opacity: [0, 1, 0.95, 0], y: [28, 0, -90, -205], scale: [0.75, 1, 0.72, 0.08], rotate: [2, -3, 7, -15] }}
+                transition={{ duration: 1, times: [0, 0.14, 0.63, 1], ease: "easeInOut" }}
+                className="absolute left-1/2 top-[62%] flex max-w-[230px] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-cyan-200/25 bg-[#111625]/95 px-3 py-2.5 text-[11px] text-cyan-50 shadow-[0_0_24px_rgba(34,211,238,0.2)] backdrop-blur"
+              >
+                <svg viewBox="0 0 20 20" className="h-5 w-5 shrink-0 text-cyan-200" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M5 2.5h6l4 4v11H5zM11 2.5v4h4M7.5 10h5M7.5 13h5" /></svg>
+                <span className="truncate">{shredAnimationFile}</span>
+              </motion.div>
+              {[[35, -30], [-40, -52], [52, -78], [-62, -104], [20, -122], [-18, -155]].map(([x, y], index) => <motion.i
+                key={`${shredAnimationFile}-particle-${index}`}
+                initial={{ opacity: 0, scale: 0.2, x: 0, y: 15 }}
+                animate={{ opacity: [0, 1, 0], scale: [0.2, 1, 0.15], x, y }}
+                transition={{ duration: 0.62, delay: 0.31, ease: "easeOut" }}
+                className="absolute left-1/2 top-[62%] h-1.5 w-1.5 rounded-full bg-cyan-200 shadow-[0_0_12px_rgba(129,140,248,0.9)]"
+              />)}
+            </div>}
+          </AnimatePresence>
           <div className="flex items-center justify-between">
             <div><p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/38">01 — Let it out</p><h2 className="mt-1.5 text-sm font-semibold text-white/90">A moment for you</h2></div>
             <span className="rounded-full border border-white/[0.08] px-2.5 py-1 text-[10px] text-white/40">Private to this session</span>
           </div>
 
-          <div className="py-5 sm:py-7">
+          <div className="relative py-5 sm:py-7">
             <motion.div layoutId="eve-companion" transition={{ layout: { duration: 0.75, ease: [0.22, 1, 0.36, 1] } }}>
-              <MuseAvatar state={museState} mood={mood} celebrating={celebrating} disabled={working || (speaking && !greetingPlaying)} onClick={handleEveTap} />
+              <MuseAvatar state={museState} mood={mood} celebrating={celebrating} dragOver={fileDragActive} disabled={working || (speaking && !greetingPlaying)} onClick={handleEveTap} />
             </motion.div>
+            {fileDragActive && <p className="mt-2 text-center text-xs font-medium text-cyan-100/85">Drop it here—I’ll eat the scary part.</p>}
             {greetingCaption && <p className="mx-auto mt-3 max-w-sm text-center text-[11px] leading-5 text-indigo-100/65">{greetingCaption}</p>}
             {recording && <p className="mt-4 text-center text-[11px] text-rose-200/80"><span className="mr-2 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-rose-300" />Recording · tap Eve when you’re done</p>}
-            {working && <p className="mt-4 text-center text-[11px] text-indigo-100/55">{recording ? "" : plan ? "Making room for your next step…" : "Turning that into something doable…"}</p>}
+            {working && <p role="status" className="mt-4 text-center text-[11px] text-indigo-100/65">{shredding ? "Shredding your dread with Sarvam Vision…" : recording ? "" : plan ? "Making room for your next step…" : "Turning that into something doable…"}</p>}
           </div>
 
           <div className="mb-3 flex flex-wrap justify-center gap-2" aria-label="Quick task starters">
@@ -544,6 +654,32 @@ export default function Home() {
               <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/50"><input type="checkbox" checked={autoSpeak} onChange={(event) => setAutoSpeak(event.target.checked)} className="h-3.5 w-3.5 accent-indigo-200" />Auto-speak my plan</label>
               <button onClick={() => void submitPlan()} disabled={working || !task.trim()} className="group inline-flex min-w-[150px] items-center justify-center gap-2 rounded-xl border border-indigo-200/30 bg-white px-5 py-3 text-xs font-semibold text-[#080910] shadow-[0_0_18px_rgba(129,140,248,0.14)] transition hover:border-cyan-200/45 hover:bg-indigo-100 disabled:bg-white/50"><span className="transition group-hover:translate-x-0.5">Unblock Me</span><span aria-hidden="true">↗</span></button>
             </div>
+
+            <input
+              ref={fileInputRef}
+              id="dread-shredder-file"
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+              className="sr-only"
+              disabled={working}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (file) void handleShredDocument(file);
+                event.currentTarget.value = "";
+              }}
+            />
+            <label
+              htmlFor="dread-shredder-file"
+              onDragOver={(event) => event.preventDefault()}
+              className={`mt-3 flex flex-wrap cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed px-3 py-2.5 text-[10px] transition ${fileDragActive ? "border-cyan-200/50 bg-cyan-200/[0.07] text-cyan-50" : "border-white/[0.12] bg-white/[0.018] text-white/45 hover:border-indigo-200/30 hover:text-white/75"} ${working ? "pointer-events-none opacity-50" : ""}`}
+            >
+              <span aria-hidden="true">↥</span>
+              <span className="font-semibold text-cyan-100/70">Dread Shredder</span>
+              <span className="text-white/25">·</span>
+              <span>Drop a scary PDF or screenshot</span>
+              <span className="text-white/25">·</span>
+              <span className="text-cyan-100/70">choose file</span>
+            </label>
           </div>
         </section>
 
@@ -551,7 +687,7 @@ export default function Home() {
           plan={plan}
           languageCode={language}
           onStepCompleted={completeFirstStep}
-          onPlay={() => { if (plan) void playSpeech(`${plan.nudge} ${plan.two_minute_step}`); }}
+          onPlay={() => { if (plan) void playSpeech(`${plan.two_minute_step}. ${plan.nudge}`); }}
           onMidpoint={() => { if (plan) void playSpeech(plan.nudge); }}
           onSprintActiveChange={handleSprintActiveChange}
           onSprintFinished={finishSprint}

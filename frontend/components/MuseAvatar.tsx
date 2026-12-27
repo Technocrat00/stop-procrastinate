@@ -12,6 +12,7 @@ type Props = {
   blinkNow?: boolean;
   entrySmile?: boolean;
   gaze?: { x: number; y: number };
+  dragOver?: boolean;
   onClick: () => void;
 };
 
@@ -32,7 +33,7 @@ const moodEye: Record<Mood, string> = {
   distracted: "#a78bfa",
 };
 
-export default function MuseAvatar({ state, mood, celebrating = false, disabled = false, blinkNow = false, entrySmile = false, gaze, onClick }: Props) {
+export default function MuseAvatar({ state, mood, celebrating = false, disabled = false, blinkNow = false, entrySmile = false, gaze, dragOver = false, onClick }: Props) {
   const [blink, setBlink] = useState(false);
   const thinking = state === "thinking";
   const listening = state === "listening";
@@ -118,6 +119,7 @@ export default function MuseAvatar({ state, mood, celebrating = false, disabled 
           {/* Fine ambient ripples stay behind the glass shell. */}
           <motion.circle cx="130" cy="113" r="77" fill="none" stroke={eyeColor} strokeWidth="1" animate={{ scale: listening ? [0.86, 1.2, 1.42] : speaking ? [0.96, 1.08, 0.96] : sprint ? [0.98, 1.05, 0.98] : [1, 1.025, 1], opacity: listening ? [0.4, 0.2, 0] : speaking ? [0.12, 0.24, 0.12] : [0.07, 0.14, 0.07] }} transition={{ duration: listening ? 1.55 : speaking ? 0.95 : sprint ? 2.8 : 3.8, repeat: Infinity, ease: "easeOut" }} style={{ transformBox: "fill-box", transformOrigin: "center" }} />
           <motion.circle cx="130" cy="113" r="94" fill="none" stroke="#a5b4fc" strokeOpacity={thinking ? 0.3 : 0.14} strokeWidth="1" strokeDasharray="2 10" animate={{ rotate: 360, opacity: thinking ? [0.14, 0.36, 0.14] : 0.14 }} transition={{ rotate: { duration: thinking ? 12 : 38, repeat: Infinity, ease: "linear" }, opacity: { duration: 1.5, repeat: thinking ? Infinity : 0 } }} style={{ transformBox: "fill-box", transformOrigin: "center" }} />
+          {dragOver && <motion.circle cx="130" cy="113" r="106" fill="none" stroke="#67e8f9" strokeWidth="1.5" strokeDasharray="5 7" animate={{ scale: [0.96, 1.08, 0.96], opacity: [0.58, 1, 0.58] }} transition={{ duration: 1.1, repeat: Infinity, ease: "easeInOut" }} style={{ transformBox: "fill-box", transformOrigin: "center", filter: "drop-shadow(0 0 7px rgba(103,232,249,0.75))" }} />}
 
           {/* A single smooth dark-glass head. */}
           <motion.path

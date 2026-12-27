@@ -53,6 +53,13 @@ export function transcribeAudio(file: File, languageCode: string): Promise<{ tra
   return request("/transcribe", { method: "POST", body: form });
 }
 
+export function shredDocument(file: File, languageCode: string): Promise<Plan> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("language_code", languageCode);
+  return request<Plan>("/shred-doc", { method: "POST", body: form });
+}
+
 export async function speakText(text: string, languageCode: string, speaker: Speaker): Promise<Blob> {
   let response: Response;
   try {

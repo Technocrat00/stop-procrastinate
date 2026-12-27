@@ -5,6 +5,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from services.sarvam_llm import (
     MissingSarvamAPIKey,
@@ -14,6 +15,7 @@ from services.sarvam_llm import (
 from services.sarvam_voice import DEFAULT_BULBUL_SPEAKER, text_to_speech, transcribe_audio
 from services.sarvam_prism import analyze_task_state
 from services.sarvam_translate import SUPPORTED_LANGUAGES, translate_text
+from services.sarvam_document import SarvamDocumentError, SarvamDocumentTimeout, parse_document
 
 app = FastAPI(title="Unblock Me", description="A small anti-procrastination buddy.")
 app.add_middleware(
@@ -56,6 +58,12 @@ class UnblockPlan(BaseModel):
     done_for_you: str
     nudge: str
     prism_analysis: Optional[dict] = None
+
+
+class ShredDocResponse(UnblockPlan):
+    file_name: str
+    extracted_preview: str
+    analysis: dict
 
 
 class AnalyzeRequest(BaseModel):
@@ -128,6 +136,56 @@ def unblock(request: UnblockRequest) -> UnblockPlan:
             status_code=502,
             detail="Sarvam could not generate a valid plan. Please try again.",
         ) from None
+
+
+@app.post("/shred-doc", response_model=ShredDocResponse)
+async def shred_doc(
+    file: UploadFile = File(...),
+    language_code: str = Form(default="en-IN"),
+) -> ShredDocResponse:
+    if language_code not in SUPPORTED_LANGUAGES:
+        raise HTTPException(status_code=400, detail="Unsupported language code.")
+
+    file_name = (file.filename or "document").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not file_name or "." not in file_name:
+        raise HTTPException(status_code=400, detail="Upload a PDF, PNG, or JPG file.")
+    if file_name.rsplit(".", 1)[-1].lower() not in {"pdf", "png", "jpg", "jpeg"}:
+        raise HTTPException(status_code=400, detail="Upload a PDF, PNG, or JPG file.")
+
+    max_upload_bytes = 20 * 1024 * 1024
+    file_bytes = await file.read(max_upload_bytes + 1)
+    await file.close()
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="The uploaded document is empty.")
+    if len(file_bytes) > max_upload_bytes:
+        raise HTTPException(status_code=413, detail="This file is over 20 MB. Please upload a smaller document.")
+
+    try:
+        extracted_text = await run_in_threadpool(parse_document, file_bytes, file_name, language_code)
+        analysis = await run_in_threadpool(analyze_task_state, extracted_text)
+        document_task = f"Document name: {file_name}\n\nExtracted document text:\n{extracted_text}"
+        plan = await run_in_threadpool(
+            generate_unblock_plan,
+            document_task,
+            analysis["detected_mood"],
+            language_code,
+            document_mode=True,
+        )
+        return ShredDocResponse(
+            **plan,
+            prism_analysis=analysis,
+            analysis=analysis,
+            extracted_preview=extracted_text[:160],
+            file_name=file_name,
+        )
+    except MissingSarvamAPIKey:
+        raise HTTPException(status_code=503, detail="SARVAM_API_KEY is missing. Set it in the project .env file.") from None
+    except SarvamDocumentTimeout:
+        raise HTTPException(status_code=504, detail="Sarvam Vision is taking too long to read this document. Please try again.") from None
+    except SarvamDocumentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except SarvamCallError:
+        raise HTTPException(status_code=502, detail="Sarvam could not process this document. Please try again.") from None
 
 
 @app.post("/analyze")

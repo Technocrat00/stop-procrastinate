@@ -16,6 +16,9 @@ export type Plan = {
   done_for_you: string;
   nudge: string;
   prism_analysis?: PrismAnalysis | null;
+  file_name?: string;
+  extracted_preview?: string;
+  analysis?: PrismAnalysis;
 };
 
 export type HistoryEntry = {
