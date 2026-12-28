@@ -2,8 +2,6 @@
 
 **Live app:** [stop-procrastinate.vercel.app](https://stop-procrastinate.vercel.app/)
 
-**Demo:** [Watch the demo video](https://drive.google.com/file/d/1qjhDmXEUzLkA2BQEVk3e5OVnuROxNvST/view?usp=sharing)
-
 Unblock Me is an anti-procrastination buddy for the Sarvam Year-End Hackathon, Resolution 05: Stop Procrastinating. Tell Eve what you are putting off, speak to her, or upload a document you have been avoiding. Eve turns it into one small first step, a starter draft, and a nudge.
 
 ## Run it on your computer
