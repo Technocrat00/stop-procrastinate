@@ -4,17 +4,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { createPortal } from "react-dom";
 import MuseAvatar from "@/components/MuseAvatar";
-import { playRobotChirp } from "@/lib/sounds";
+import { playRobotChirp, setAmbientDucked, setAmbientVolume, startAmbientSound, stopAmbientSound } from "@/lib/sounds";
+import { sprintReply, transcribeAudio } from "@/lib/api";
 import type { Mood, Plan } from "@/lib/types";
 
 type Props = {
   plan: Plan | null;
+  task: string;
+  languageCode: string;
   mood: Mood;
   gaze?: { x: number; y: number };
   onSpeak: (text: string) => Promise<void>;
   onStopAudio: () => void;
   onActiveChange: (active: boolean) => void;
   onFinished: () => void;
+  onPlanChange: (plan: Plan) => void;
   onModalChange?: (open: boolean) => void;
   hideStartButton?: boolean;
   onRegisterStart?: (start: (() => void) | null) => void;
@@ -37,7 +41,7 @@ function formatTime(seconds: number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export default function FocusSprint({ plan, mood, gaze, onSpeak, onStopAudio, onActiveChange, onFinished, onModalChange, hideStartButton = false, onRegisterStart }: Props) {
+export default function FocusSprint({ plan, task, languageCode, mood, gaze, onSpeak, onStopAudio, onActiveChange, onFinished, onPlanChange, onModalChange, hideStartButton = false, onRegisterStart }: Props) {
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("ready");
   const [remaining, setRemaining] = useState(300);
@@ -46,6 +50,27 @@ export default function FocusSprint({ plan, mood, gaze, onSpeak, onStopAudio, on
   const [midpointPulse, setMidpointPulse] = useState(false);
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const [pipError, setPipError] = useState("");
+  const [ambient, setAmbient] = useState<"off" | "rain" | "lofi">("off");
+  const [ambientLevel, setAmbientLevel] = useState(0.42);
+  const [checkInOpen, setCheckInOpen] = useState(false);
+  const [reply, setReply] = useState("");
+  const [replyBusy, setReplyBusy] = useState(false);
+  const [smallerStep, setSmallerStep] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [voiceError, setVoiceError] = useState("");
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<BlobPart[]>([]);
+
+  useEffect(() => {
+    const stored = localStorage.getItem("unblock-me-ambient-volume-v1");
+    if (stored === null) return;
+    const saved = Number(stored);
+    if (Number.isFinite(saved) && saved >= 0 && saved <= 0.85) {
+      setAmbientLevel(saved);
+      setAmbientVolume(saved);
+    }
+  }, []);
   const deadlineRef = useRef(0);
   const openRef = useRef(false);
   const remainingRef = useRef(300);
@@ -66,13 +91,95 @@ export default function FocusSprint({ plan, mood, gaze, onSpeak, onStopAudio, on
     if (muted) return;
     if (chirp) await playRobotChirp();
     if (requestId !== cueRequestRef.current) return;
+    setAmbientDucked(true);
     await onSpeak(text);
+    window.setTimeout(() => setAmbientDucked(false), 6500);
   }, [muted, onSpeak, onStopAudio]);
+
+  const changeAmbient = (next: "off" | "rain" | "lofi") => {
+    setAmbient(next);
+    if (next === "off") stopAmbientSound();
+    else startAmbientSound(next);
+  };
+
+  const changeAmbientLevel = (value: number) => {
+    setAmbientLevel(value);
+    setAmbientVolume(value);
+    localStorage.setItem("unblock-me-ambient-volume-v1", String(value));
+  };
+
+  const answerCheckIn = async (state: "moving" | "stuck" | "distracted" | "voice", message = "") => {
+    if (!plan || replyBusy) return;
+    setReplyBusy(true);
+    setVoiceError("");
+    setSmallerStep("");
+    try {
+      const result = await sprintReply({ message, task, current_step: plan.two_minute_step, elapsed_seconds: 300 - remainingRef.current, state, language_code: languageCode });
+      setReply(result.reply);
+      setSmallerStep(result.smaller_step || "");
+      await playCue(result.reply);
+    } catch (error) {
+      setVoiceError(error instanceof Error ? error.message : "Eve could not reply just now.");
+    } finally {
+      setReplyBusy(false);
+    }
+  };
+
+  const toggleVoice = async () => {
+    if (recording) {
+      recorderRef.current?.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setVoiceError("This browser does not support microphone recording.");
+      return;
+    }
+    setVoiceError("");
+    cueRequestRef.current += 1;
+    onStopAudio();
+    setAmbientDucked(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      voiceChunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data.size) voiceChunksRef.current.push(event.data); };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        recorderRef.current = null;
+        setRecording(false);
+        setAmbientDucked(false);
+        const blob = new Blob(voiceChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        if (!blob.size) return;
+        try {
+          const audio = new File([blob], `sprint-voice.${blob.type.includes("mp4") ? "mp4" : "webm"}`, { type: blob.type });
+          const transcript = await transcribeAudio(audio, languageCode);
+          await answerCheckIn("voice", transcript.transcript);
+        } catch (error) {
+          setVoiceError(error instanceof Error ? error.message : "Could not transcribe that recording.");
+        }
+      };
+      recorder.start();
+      setRecording(true);
+    } catch {
+      setVoiceError("Microphone access was blocked. Allow mic access and try again.");
+      setAmbientDucked(false);
+    }
+  };
 
   const close = useCallback(() => {
     openRef.current = false;
     cueRequestRef.current += 1;
     onStopAudio();
+    stopAmbientSound();
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    recorderRef.current = null;
+    setRecording(false);
+    setAmbient("off");
+    setAmbientDucked(false);
     setOpen(false);
     onModalChange?.(false);
     pipWindowRef.current?.close();
@@ -128,6 +235,7 @@ export default function FocusSprint({ plan, mood, gaze, onSpeak, onStopAudio, on
     return () => {
       cueRequestRef.current += 1;
       onStopAudio();
+      stopAmbientSound();
       onActiveChange(false);
       pipWindowRef.current?.close();
       pipWindowRef.current = null;
@@ -165,6 +273,7 @@ export default function FocusSprint({ plan, mood, gaze, onSpeak, onStopAudio, on
           setMidpointPulse(false);
         }, 1100);
         void playCue(cues.midpoint);
+        setCheckInOpen(true);
       }
 
       if (next === 0 && !completionTriggeredRef.current) {
@@ -172,6 +281,8 @@ export default function FocusSprint({ plan, mood, gaze, onSpeak, onStopAudio, on
         setRunning(false);
         if (phase === "sprint") {
           setPhase("complete");
+          stopAmbientSound();
+          setAmbient("off");
           onActiveChange(false);
           onFinished();
           void playCue(cues.complete, true);
@@ -195,6 +306,8 @@ export default function FocusSprint({ plan, mood, gaze, onSpeak, onStopAudio, on
     deadlineRef.current = Date.now() + 300_000;
     midpointTriggeredRef.current = false;
     completionTriggeredRef.current = false;
+    setCheckInOpen(false);
+    setReply("");
     setRunning(true);
     onActiveChange(true);
     void playCue(cues.start, true);
@@ -209,6 +322,8 @@ export default function FocusSprint({ plan, mood, gaze, onSpeak, onStopAudio, on
     if (running) {
       cueRequestRef.current += 1;
       onStopAudio();
+      stopAmbientSound();
+      setAmbient("off");
       const next = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000));
       remainingRef.current = next;
       setRemaining(next);
@@ -305,6 +420,25 @@ export default function FocusSprint({ plan, mood, gaze, onSpeak, onStopAudio, on
               <p className="text-[9px] font-semibold uppercase tracking-[0.2em] text-indigo-100/45">Your 2-minute first step</p>
               <p className="mt-1.5 text-sm leading-6 text-white/80">{plan.two_minute_step}</p>
             </div>}
+
+            {(phase === "sprint" || phase === "break") && <div className="mt-4 flex flex-wrap items-center justify-center gap-2" aria-label="Sprint ambient audio">
+              <span className="mr-1 text-[10px] uppercase tracking-[0.15em] text-white/35">Ambient</span>
+              {(["off", "rain", "lofi"] as const).map((mode) => <button key={mode} type="button" aria-pressed={ambient === mode} onClick={() => changeAmbient(mode)} className={`rounded-full border px-3 py-1.5 text-[10px] capitalize transition ${ambient === mode ? "border-cyan-200/30 bg-cyan-200/[0.08] text-cyan-50" : "border-white/[0.08] text-white/45 hover:text-white/75"}`}>{mode === "lofi" ? "Lo-Fi" : mode}</button>)}
+            </div>}
+            {(phase === "sprint" || phase === "break") && ambient !== "off" && <label className="mt-2 flex w-full max-w-xs items-center gap-3 text-[10px] text-white/45">Volume <input type="range" min="0" max="0.85" step="0.01" value={ambientLevel} onChange={(event) => changeAmbientLevel(Number(event.target.value))} aria-label={`${ambient === "lofi" ? "Lo-Fi" : "Rain"} ambience volume`} className="h-1.5 flex-1 cursor-pointer accent-cyan-200" /><span className="w-8 text-right tabular-nums">{Math.round(ambientLevel / 0.85 * 100)}%</span></label>}
+
+            {checkInOpen && phase === "sprint" && <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mt-4 w-full max-w-lg rounded-2xl border border-cyan-200/15 bg-cyan-200/[0.035] p-4">
+              <p className="text-xs text-cyan-50/80">How is this tiny step going?</p>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">{(["moving", "stuck", "distracted"] as const).map((state) => <button key={state} type="button" disabled={replyBusy} onClick={() => void answerCheckIn(state)} className="rounded-full border border-white/10 px-3 py-2 text-[11px] capitalize text-white/70 transition hover:border-cyan-200/25 hover:text-white">{state}</button>)}
+                <button type="button" onClick={() => void toggleVoice()} disabled={replyBusy} className={`rounded-full border px-3 py-2 text-[11px] transition ${recording ? "border-rose-200/40 bg-rose-200/[0.1] text-rose-100" : "border-indigo-200/20 text-indigo-100/75 hover:text-white"}`}>{recording ? "Stop recording" : "Tell Eve"}</button>
+              </div>
+              {replyBusy && <p role="status" className="mt-3 text-[11px] text-white/45">Eve is listening…</p>}
+              {reply && <p className="mt-3 text-sm leading-6 text-white/75">{reply}</p>}
+              {smallerStep && <button type="button" onClick={() => { if (!plan) return; onPlanChange({ ...plan, two_minute_step: smallerStep }); setSmallerStep(""); setReply("Your smaller step is ready in Step 01."); }} className="mt-3 rounded-full border border-emerald-200/20 bg-emerald-200/[0.06] px-3 py-2 text-[11px] text-emerald-50/85">Use this smaller step</button>}
+              {voiceError && <p role="status" className="mt-2 text-[11px] leading-5 text-amber-100/70">{voiceError}</p>}
+            </motion.div>}
+
+            {phase === "complete" && <div className="pointer-events-none absolute left-1/2 top-1/2 h-1 w-1" aria-hidden="true">{Array.from({ length: 18 }, (_, index) => <motion.i key={index} className="absolute h-1.5 w-1.5 rounded-full bg-cyan-100 shadow-[0_0_10px_rgba(125,211,252,.8)]" initial={{ opacity: 1, x: 0, y: 0 }} animate={{ opacity: 0, x: Math.cos(index * 0.35) * (55 + index * 3), y: Math.sin(index * 0.35) * (48 + index * 2) }} transition={{ duration: 0.9, delay: index * 0.015 }} />)}</div>}
 
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               {phase === "complete" ? <>

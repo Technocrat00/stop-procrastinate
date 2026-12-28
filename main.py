@@ -10,7 +10,9 @@ from starlette.concurrency import run_in_threadpool
 from services.sarvam_llm import (
     MissingSarvamAPIKey,
     SarvamCallError,
+    generate_sprint_reply,
     generate_unblock_plan,
+    regenerate_step,
 )
 from services.sarvam_voice import DEFAULT_BULBUL_SPEAKER, text_to_speech, transcribe_audio
 from services.sarvam_prism import analyze_task_state
@@ -65,6 +67,12 @@ class SprintCues(BaseModel):
     complete: str
 
 
+class OptionalFollowOn(BaseModel):
+    label: str
+    time_estimate: str
+    items: list[str] = Field(default_factory=list)
+
+
 class UnblockPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -78,6 +86,26 @@ class UnblockPlan(BaseModel):
         midpoint="You are halfway there; keep going gently, one moment at a time.",
         complete="You did it. Take a short break and drink some water.",
     ))
+    optional_follow_on: OptionalFollowOn = Field(default_factory=lambda: OptionalFollowOn(
+        label="Add one more small piece", time_estimate="~3 min", items=["Add one useful detail", "Check the order", "Save a rough version"]
+    ))
+
+
+class RegenerateStepRequest(BaseModel):
+    task: str = Field(min_length=1)
+    current_step: str = Field(min_length=1)
+    language_code: str = "en-IN"
+    mood: str = "auto"
+    mode: Literal["alternate", "smaller"] = "alternate"
+
+
+class SprintReplyRequest(BaseModel):
+    message: str = ""
+    task: str = Field(min_length=1)
+    current_step: str = Field(min_length=1)
+    elapsed_seconds: int = Field(ge=0, le=3600)
+    state: Literal["moving", "stuck", "distracted", "voice"]
+    language_code: str = "en-IN"
 
 
 class ShredDocResponse(UnblockPlan):
@@ -156,6 +184,26 @@ def unblock(request: UnblockRequest) -> UnblockPlan:
             status_code=502,
             detail="Sarvam could not generate a valid plan. Please try again.",
         ) from None
+
+
+@app.post("/regenerate-step")
+def regenerate(request: RegenerateStepRequest) -> dict[str, str]:
+    try:
+        return regenerate_step(request.task, request.current_step, request.language_code, request.mood, request.mode)
+    except MissingSarvamAPIKey:
+        raise HTTPException(status_code=503, detail="SARVAM_API_KEY is missing. Set it in the project .env file.") from None
+    except SarvamCallError:
+        raise HTTPException(status_code=502, detail="Sarvam could not make a new first step. Please try again.") from None
+
+
+@app.post("/sprint-reply")
+def sprint_reply(request: SprintReplyRequest) -> dict[str, Any]:
+    try:
+        return generate_sprint_reply(request.message, request.task, request.current_step, request.elapsed_seconds, request.state, request.language_code)
+    except MissingSarvamAPIKey:
+        raise HTTPException(status_code=503, detail="SARVAM_API_KEY is missing. Set it in the project .env file.") from None
+    except SarvamCallError:
+        raise HTTPException(status_code=502, detail="Eve could not reply just now. Please try again.") from None
 
 
 @app.post("/shred-doc", response_model=ShredDocResponse)

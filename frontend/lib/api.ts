@@ -31,6 +31,22 @@ export function createPlan(task: string, mood: Mood, languageCode: string): Prom
   });
 }
 
+export function regenerateStep(input: { task: string; current_step: string; language_code: string; mood: Mood; mode?: "alternate" | "smaller" }): Promise<{ two_minute_step: string }> {
+  return request("/regenerate-step", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function sprintReply(input: { message: string; task: string; current_step: string; elapsed_seconds: number; state: "moving" | "stuck" | "distracted" | "voice"; language_code: string }): Promise<{ reply: string; smaller_step: string | null }> {
+  return request("/sprint-reply", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
 export function translateDraft(
   text: string,
   targetLanguageCode: string,

@@ -25,6 +25,12 @@ export type SprintCues = {
   complete: string;
 };
 
+export type OptionalFollowOn = {
+  label: string;
+  time_estimate: string;
+  items: string[];
+};
+
 export type Plan = {
   two_minute_step: string;
   done_for_you: string;
@@ -35,6 +41,7 @@ export type Plan = {
   analysis?: PrismAnalysis;
   multi_day_plan?: MultiDayPlanItem[];
   sprint_cues?: SprintCues;
+  optional_follow_on?: OptionalFollowOn;
 };
 
 export type HistoryEntry = {

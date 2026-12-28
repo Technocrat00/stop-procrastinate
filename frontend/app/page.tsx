@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import MuseAvatar from "@/components/MuseAvatar";
 import AuroraBackground from "@/components/AuroraBackground";
 import PlanCard from "@/components/PlanCard";
+import HowItWorksGuide from "@/components/HowItWorksGuide";
 import { createPlan, shredDocument, speakText, transcribeAudio } from "@/lib/api";
 import { playChime, playLevelUp, playPop, playRobotChirp, setSoundsMuted } from "@/lib/sounds";
 import type { HistoryEntry, Mood, MuseState, Plan, Speaker } from "@/lib/types";
@@ -69,6 +70,7 @@ export default function Home() {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [recording, setRecording] = useState(false);
   const [working, setWorking] = useState(false);
@@ -445,6 +447,24 @@ export default function Home() {
     });
   }, []);
 
+  const updateActivePlan = useCallback((nextPlan: Plan) => {
+    setPlan(nextPlan);
+    setHistory((current) => {
+      const next = current.map((entry) => entry.plan === plan ? { ...entry, plan: nextPlan } : entry);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, [plan]);
+
+  useEffect(() => {
+    const handlePlanToast = (event: Event) => {
+      const message = (event as CustomEvent<string>).detail;
+      if (message) notify(message);
+    };
+    window.addEventListener("unblock-toast", handlePlanToast);
+    return () => window.removeEventListener("unblock-toast", handlePlanToast);
+  }, [notify]);
+
   const submitPlan = useCallback(async (nextTask = task, nextMood = mood) => {
     if (!nextTask.trim()) {
       notify("Tell me one thing you’ve been putting off first.");
@@ -673,6 +693,7 @@ export default function Home() {
   };
 
   const focusedMinutes = Math.floor(dailyStats.focusedSeconds / 60);
+  const closeHowItWorks = useCallback(() => setHowItWorksOpen(false), []);
   const restoreEntry = (entry: HistoryEntry) => {
     unlockSpeechAudio();
     autoSpokenPlanRef.current = null;
@@ -701,6 +722,7 @@ export default function Home() {
           <span className="inline-flex items-center rounded-full border border-orange-200/10 bg-orange-200/[0.035] px-1.5 py-2 text-[9px] text-white/60 sm:hidden">🔥 {dailyStats.unblocked} · {focusedMinutes}m</span>
           <span className="hidden items-center rounded-full border border-orange-200/10 bg-orange-200/[0.035] px-2.5 py-2 text-[10px] text-white/60 sm:inline-flex">🔥 {dailyStats.unblocked} Unblocked · {focusedMinutes}m Focused</span>
           <button type="button" onClick={toggleSounds} aria-label={soundsMuted ? "Turn sounds on" : "Mute sounds"} aria-pressed={soundsMuted} className="rounded-full border border-white/[0.1] px-2.5 py-2 text-[10px] text-white/55 transition hover:border-indigo-200/25 hover:text-white">{soundsMuted ? "Sound off" : "Sound on"}</button>
+          <button type="button" onClick={() => setHowItWorksOpen(true)} className="inline-flex rounded-full border border-white/[0.09] px-2 py-2 text-[9px] text-slate-300/55 transition hover:border-cyan-200/20 hover:text-cyan-100/85 sm:px-2.5 sm:text-[10px]">How it works?</button>
           <label className="sr-only" htmlFor="language">Output language</label>
           <select id="language" value={language} onChange={(event) => setLanguage(event.target.value)} className="max-w-[145px] rounded-full border border-white/[0.1] bg-[#0c0e16] px-3 py-2 text-xs text-white/75 outline-none transition hover:border-white/20 focus:border-indigo-200/40">
             {languages.map(([label, code]) => <option key={code} value={code}>{label} · {code}</option>)}
@@ -803,6 +825,7 @@ export default function Home() {
           gaze={gaze}
           onEditTask={() => setWorkspaceStage("vent")}
           onStepCompleted={completeFirstStep}
+          onPlanChange={updateActivePlan}
           onPlay={() => { unlockSpeechAudio(); if (plan) void playSpeech(`${plan.two_minute_step}. ${plan.nudge}`); }}
           onSpeak={playSpeech}
           onStopAudio={stopSpeech}
@@ -855,9 +878,11 @@ export default function Home() {
               <button type="button" onClick={finishIntroGreeting} className="mt-6 rounded-full border border-indigo-200/25 bg-indigo-200/[0.08] px-5 py-2.5 text-xs font-medium text-indigo-50 transition hover:border-cyan-200/40 hover:bg-indigo-200/[0.13]">Continue</button>
             </motion.div>}
           </AnimatePresence>
+          {stage === "onboarding" && <button type="button" onClick={() => setHowItWorksOpen(true)} className="mt-5 rounded-full px-3 py-2 text-[10px] text-slate-300/45 transition hover:text-cyan-100/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/40">How it works?</button>}
         </div>
       </motion.main>}
     </AnimatePresence>
+    <HowItWorksGuide open={howItWorksOpen} onClose={closeHowItWorks} />
     </>
   );
 }

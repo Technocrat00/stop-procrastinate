@@ -9,7 +9,7 @@ from sarvamai import SarvamAI
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 PLAN_KEYS = {"two_minute_step", "done_for_you", "nudge"}
-OPTIONAL_PLAN_KEYS = {"multi_day_plan", "sprint_cues"}
+OPTIONAL_PLAN_KEYS = {"multi_day_plan", "sprint_cues", "optional_follow_on"}
 
 FALLBACK_SPRINT_CUES = {
     "en-IN": {
@@ -123,6 +123,7 @@ Return only one valid JSON object with exactly these string keys:
 "nudge": one short motivating line matching their mood
 "multi_day_plan": only if the user clearly asks for or describes a plan spanning multiple days, return 2 to 7 objects with integer "day", "label", "focus_title", "two_minute_step", and "tip" string fields; otherwise return an empty array
 "sprint_cues": an object with short, warm, one-sentence "start", "midpoint", and "complete" coaching lines, all in {language_name} ({language_code}); the complete line should congratulate the user and suggest a short break and water
+"optional_follow_on": an object with a short "label", "time_estimate", and 3 to 5 short outline items, tailored to the task and written in {language_name} ({language_code})
 Do not add markdown, explanations, or any other keys."""
 
     try:
@@ -170,8 +171,18 @@ Do not add markdown, explanations, or any other keys."""
                                 "required": ["start", "midpoint", "complete"],
                                 "additionalProperties": False,
                             },
+                            "optional_follow_on": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {"type": "string"},
+                                    "time_estimate": {"type": "string"},
+                                    "items": {"type": "array", "items": {"type": "string"}},
+                                },
+                                "required": ["label", "time_estimate", "items"],
+                                "additionalProperties": False,
+                            },
                         },
-                        "required": ["two_minute_step", "done_for_you", "nudge", "multi_day_plan", "sprint_cues"],
+                        "required": ["two_minute_step", "done_for_you", "nudge", "multi_day_plan", "sprint_cues", "optional_follow_on"],
                         "additionalProperties": False,
                     },
                 },
@@ -214,7 +225,78 @@ Do not add markdown, explanations, or any other keys."""
         if isinstance(raw_cues, dict) and set(raw_cues) - {"start", "midpoint", "complete"}:
             sprint_cues = fallback_cues
 
-        return {**plan, "multi_day_plan": multi_day_plan, "sprint_cues": sprint_cues}
+        raw_follow_on = plan.get("optional_follow_on")
+        if (
+            isinstance(raw_follow_on, dict)
+            and isinstance(raw_follow_on.get("label"), str) and raw_follow_on["label"].strip()
+            and isinstance(raw_follow_on.get("time_estimate"), str) and raw_follow_on["time_estimate"].strip()
+            and isinstance(raw_follow_on.get("items"), list)
+            and 3 <= len(raw_follow_on["items"]) <= 5
+            and all(isinstance(item, str) and item.strip() for item in raw_follow_on["items"])
+        ):
+            optional_follow_on = {
+                "label": raw_follow_on["label"].strip(),
+                "time_estimate": raw_follow_on["time_estimate"].strip(),
+                "items": [item.strip() for item in raw_follow_on["items"]],
+            }
+        else:
+            follow_on_label = {
+                "en-IN": "Add one more small piece", "hi-IN": "एक छोटा हिस्सा और जोड़ें", "kn-IN": "ಇನ್ನೊಂದು ಸಣ್ಣ ಭಾಗ ಸೇರಿಸಿ",
+                "ta-IN": "இன்னொரு சிறிய பகுதியைச் சேர்க்கவும்", "te-IN": "మరో చిన్న భాగాన్ని జోడించండి", "ml-IN": "ഒരു ചെറിയ ഭാഗം കൂടി ചേർക്കുക",
+                "mr-IN": "आणखी एक छोटा भाग जोडा", "bn-IN": "আরও একটি ছোট অংশ যোগ করুন", "gu-IN": "એક નાનો ભાગ વધુ ઉમેરો", "pa-IN": "ਇੱਕ ਛੋਟਾ ਹਿੱਸਾ ਹੋਰ ਜੋੜੋ", "od-IN": "ଆଉ ଏକ ଛୋଟ ଅଂଶ ଯୋଡ଼ନ୍ତୁ",
+            }.get(language_code, "Add one more small piece")
+            optional_follow_on = {"label": follow_on_label, "time_estimate": "~3 min", "items": ["Add one useful detail", "Check the order", "Save a rough version"]}
+
+        return {**plan, "multi_day_plan": multi_day_plan, "sprint_cues": sprint_cues, "optional_follow_on": optional_follow_on}
+    except MissingSarvamAPIKey:
+        raise
+    except Exception as exc:
+        raise SarvamCallError from exc
+
+
+def regenerate_step(task: str, current_step: str, language_code: str, mood: str, mode: str = "alternate") -> dict[str, str]:
+    language_name = LANGUAGE_NAMES.get(language_code, "English")
+    instruction = "make it meaningfully different from the current step" if mode == "alternate" else "make it even smaller and easier, doable in about 60 seconds"
+    try:
+        response = get_sarvam_client().chat.completions_v2(
+            model="sarvam-105b-conversations",
+            messages=[
+                {"role": "system", "content": f"Return only JSON with exactly one key, two_minute_step. Write in {language_name} ({language_code}). Give one concrete, tiny first action. {instruction}. Never repeat or paraphrase the current step."},
+                {"role": "user", "content": f"Task: {task}\nMood: {mood}\nCurrent step: {current_step}"},
+            ],
+            max_tokens=180,
+            response_format={"type": "json_schema", "json_schema": {"name": "new_step", "strict": True, "schema": {"type": "object", "properties": {"two_minute_step": {"type": "string"}}, "required": ["two_minute_step"], "additionalProperties": False}}},
+        )
+        result = json.loads(response.choices[0].message.content or "{}")
+        step = result.get("two_minute_step") if isinstance(result, dict) else None
+        if not isinstance(step, str) or not step.strip() or step.strip().casefold() == current_step.strip().casefold():
+            raise ValueError("Sarvam returned the same step")
+        return {"two_minute_step": step.strip()}
+    except MissingSarvamAPIKey:
+        raise
+    except Exception as exc:
+        raise SarvamCallError from exc
+
+
+def generate_sprint_reply(message: str, task: str, current_step: str, elapsed_seconds: int, state: str, language_code: str) -> dict[str, Any]:
+    language_name = LANGUAGE_NAMES.get(language_code, "English")
+    try:
+        response = get_sarvam_client().chat.completions_v2(
+            model="sarvam-105b-conversations",
+            messages=[
+                {"role": "system", "content": f"You are a warm, concise focus buddy. Reply in {language_name} ({language_code}) with one short sentence. If state is stuck, also give a concrete fallback action achievable in 60 seconds as smaller_step; otherwise smaller_step must be null. Return only the requested JSON."},
+                {"role": "user", "content": f"Task: {task}\nCurrent step: {current_step}\nElapsed seconds: {elapsed_seconds}\nState: {state}\nUser says: {message}"},
+            ],
+            max_tokens=180,
+            response_format={"type": "json_schema", "json_schema": {"name": "sprint_reply", "strict": True, "schema": {"type": "object", "properties": {"reply": {"type": "string"}, "smaller_step": {"type": ["string", "null"]}}, "required": ["reply", "smaller_step"], "additionalProperties": False}}},
+        )
+        result = json.loads(response.choices[0].message.content or "{}")
+        if not isinstance(result, dict) or not isinstance(result.get("reply"), str) or not result["reply"].strip():
+            raise ValueError("Sarvam returned an invalid sprint reply")
+        smaller = result.get("smaller_step") if state == "stuck" else None
+        if smaller is not None and not isinstance(smaller, str):
+            smaller = None
+        return {"reply": result["reply"].strip(), "smaller_step": smaller.strip() if isinstance(smaller, str) and smaller.strip() else None}
     except MissingSarvamAPIKey:
         raise
     except Exception as exc:
