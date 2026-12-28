@@ -1,8 +1,28 @@
 # Unblock Me
 
-**Live app:** [stop-procrastinate.vercel.app](https://stop-procrastinate.vercel.app/)
+**Live app:** [stop-procrastinate.vercel.app](https://stop-procrastinate.vercel.app/) ·
 
-Unblock Me is an anti-procrastination buddy for the Sarvam Year-End Hackathon, Resolution 05: Stop Procrastinating. Tell Eve what you are putting off, speak to her, or upload a document you have been avoiding. Eve turns it into one small first step, a starter draft, and a nudge.
+Unblock Me is a voice-first anti-procrastination buddy powered by **6 Sarvam AI products** across **10 Indian languages (+ English)** for the Sarvam Year-End Hackathon (*Resolution 05: Stop Procrastinating*). Tell **Eve** what you are putting off, speak to her, or upload a document you have been avoiding. Eve turns it into one small first step, a starter draft, and a nudge.
+
+> **Note for reviewers:** The backend runs on Render's free tier, so the very first request after idle time may take ~20–30 seconds to wake up.
+
+## How it connects
+
+```text
+Inputs
+├── Voice ────────► Saaras (/transcribe)
+├── PDF / Image ──► Document AI · Vision (/shred-doc)
+└── Typed Task
+         │
+         ▼
+Task / Document Text
+├── Sarvam Prism (/analyze) ────► Mood & Priority
+└── Sarvam 105B (/unblock, /regenerate-step, /sprint-reply)
+         │
+         ├──► 2-Min Step · Starter Draft · Nudge · Multi-Day Roadmap
+         ├──► Mayura / Translate (/translate)
+         └──► Bulbul (/speak) ──► Greetings, Spoken Plan & Sprint Cues
+```
 
 ## Run it on your computer
 
@@ -44,7 +64,7 @@ npm run dev
 
 Open `http://localhost:3000`. The frontend uses `http://127.0.0.1:8000` by default. To use a different backend, set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` and restart the frontend. Do not commit `.env.local`.
 
-On macOS or Linux, activate the backend environment with `source .venv/bin/activate`, copy the frontend config with `cp .env.local.example .env.local`, and start the backend with `python -m uvicorn main:app --reload`.
+On macOS or Linux, use `python3 -m venv .venv`, `source .venv/bin/activate`, `cp .env.local.example .env.local`, and `python3 -m uvicorn main:app --reload`.
 
 ## Use Unblock Me
 
@@ -53,7 +73,7 @@ On macOS or Linux, activate the backend environment with `source .venv/bin/activ
 3. Select **Unblock Me**. Eve returns a two-minute first step, a draft, and a quick nudge. With **Auto-speak my plan** enabled, Eve reads the step and nudge aloud.
 4. To shred a document, drop a PDF or image onto Eve or use the attachment control. PDF, PNG, JPG, and JPEG files up to 20 MB are supported.
 5. Edit or regenerate the first step, check it off to reveal a follow-on task, copy or translate the draft, or use the roadmap for a longer task.
-6. Start a five-minute sprint for a focus timer, coaching, a halfway check-in, and optional Rain or Lo-Fi ambience. You can pause, mute audio, adjust ambience volume, or finish early.
+6. Start a five-minute sprint for a full-screen focus timer, a halfway check-in, the push-to-talk **Tell Eve** buddy, and optional Rain or Lo-Fi ambience. You can pause, mute audio, adjust ambience volume, or finish early.
 
 Use **How it works?** in the header or welcome screen for a quick six-step overview. Plan history is stored in your browser. Multi-day plans can use browser reminders and calendar `.ics` export.
 
@@ -87,9 +107,9 @@ Audio and document uploads use multipart form fields named `file` and `language_
 
 ## Languages and Sarvam products
 
-Eve's voice and translation support English, Hindi, Kannada, Tamil, Telugu, Malayalam, Marathi, Bengali, Gujarati, and Punjabi. Speech-to-text supports English, Hindi, Kannada, and code-mixed speech.
+Plan generation, voice, and translation support **10 Indian languages (+ English)**: English, Hindi, Kannada, Tamil, Telugu, Malayalam, Marathi, Bengali, Gujarati, Punjabi, and Odia. Speech-to-text supports English, Hindi, Kannada, and code-mixed speech.
 
-The app uses these six Sarvam AI products:
+The app uses these **six Sarvam AI products**:
 
 - **Sarvam 105B** for plans, drafts, nudges, roadmaps, and sprint coaching.
 - **Saaras** for speech-to-text.
