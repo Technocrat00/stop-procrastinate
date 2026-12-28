@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import MuseAvatar from "@/components/MuseAvatar";
+import AuroraBackground from "@/components/AuroraBackground";
 import PlanCard from "@/components/PlanCard";
 import { createPlan, shredDocument, speakText, transcribeAudio } from "@/lib/api";
 import { playChime, playLevelUp, playPop, playRobotChirp, setSoundsMuted } from "@/lib/sounds";
@@ -60,6 +61,7 @@ const HISTORY_KEY = "unblock-me-history-v1";
 
 export default function Home() {
   const [stage, setStage] = useState<"onboarding" | "greeting" | "workspace">("onboarding");
+  const [workspaceStage, setWorkspaceStage] = useState<"vent" | "plan">("vent");
   const [task, setTask] = useState("");
   const [mood, setMood] = useState<Mood>("auto");
   const [language, setLanguage] = useState("en-IN");
@@ -76,12 +78,12 @@ export default function Home() {
   const [greetingCaption, setGreetingCaption] = useState("");
   const [sprintActive, setSprintActive] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
-  const [stepComplete, setStepComplete] = useState(false);
   const [sprintComplete, setSprintComplete] = useState(false);
   const [dailyStats, setDailyStats] = useState<DailyStats>({ day: localDayKey(), unblocked: 0, focusedSeconds: 0 });
   const [soundsMuted, setSoundsMutedState] = useState(false);
   const [toast, setToast] = useState("");
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
+  const [audioLevel, setAudioLevel] = useState(0.08);
   const [fileDragActive, setFileDragActive] = useState(false);
   const [shredding, setShredding] = useState(false);
   const [shredAnimationFile, setShredAnimationFile] = useState("");
@@ -90,9 +92,15 @@ export default function Home() {
   const [entrySmile, setEntrySmile] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const speechContextRef = useRef<AudioContext | null>(null);
+  const speechSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const audioLevelFrameRef = useRef<number | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const recordingTimeoutRef = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const speechRequestRef = useRef(0);
   const greetingAudioRef = useRef<HTMLAudioElement | null>(null);
   const greetingCacheRef = useRef<Map<string, Promise<string>>>(new Map());
   const greetingAttemptRef = useRef(0);
@@ -101,6 +109,9 @@ export default function Home() {
   const introChirpPendingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const fileDragDepthRef = useRef(0);
+  const sprintStartRef = useRef<(() => void) | null>(null);
+  const autoSpokenPlanRef = useRef<Plan | null>(null);
+  const forceAutoSpeakPlanRef = useRef<Plan | null>(null);
 
   useEffect(() => {
     if (!shredAnimationFile) return;
@@ -217,6 +228,17 @@ export default function Home() {
     window.setTimeout(() => setToast(""), 4800);
   }, []);
 
+  // Create/resume the speech context during a real tap. Once unlocked, audio
+  // returned by Sarvam can start immediately even after the API request ends.
+  const unlockSpeechAudio = useCallback(() => {
+    if (typeof window === "undefined" || !("AudioContext" in window)) return;
+    try {
+      const context = speechContextRef.current ?? new AudioContext();
+      speechContextRef.current = context;
+      if (context.state === "suspended") void context.resume().catch(() => undefined);
+    } catch { /* HTML audio remains as a fallback on unsupported browsers. */ }
+  }, []);
+
   const playIntroChirpOnce = useCallback(() => {
     if (introChirpPlayedRef.current || introChirpPendingRef.current) return;
     introChirpPendingRef.current = true;
@@ -232,6 +254,11 @@ export default function Home() {
     greetingAttemptRef.current += 1;
     greetingAudioRef.current?.pause();
     greetingAudioRef.current = null;
+    if (speechSourceRef.current) {
+      speechSourceRef.current.onended = null;
+      try { speechSourceRef.current.stop(); } catch { /* It may have already ended. */ }
+      speechSourceRef.current = null;
+    }
     setGreetingPlaying(false);
     setGreetingCaption("");
     setSpeaking(false);
@@ -240,6 +267,7 @@ export default function Home() {
   }, []);
 
   const chooseLanguage = useCallback((languageCode: string) => {
+    unlockSpeechAudio();
     playIntroChirpOnce();
     setLanguage(languageCode);
     setHasGreeted(true);
@@ -252,6 +280,25 @@ export default function Home() {
 
     void getGreetingAudioUrl(languageCode).then(async (audioUrl) => {
       if (attempt !== greetingAttemptRef.current) return;
+      const context = speechContextRef.current;
+      if (context) {
+        try {
+          if (context.state === "suspended") await context.resume();
+          const response = await fetch(audioUrl);
+          const buffer = await context.decodeAudioData(await response.arrayBuffer());
+          if (attempt !== greetingAttemptRef.current) return;
+          const source = context.createBufferSource();
+          source.buffer = buffer;
+          source.connect(context.destination);
+          speechSourceRef.current = source;
+          source.onended = () => {
+            if (speechSourceRef.current === source) speechSourceRef.current = null;
+            if (attempt === greetingAttemptRef.current) finishIntroGreeting();
+          };
+          source.start();
+          return;
+        } catch { /* Fall back to HTML audio below. */ }
+      }
       const audio = new Audio(audioUrl);
       greetingAudioRef.current = audio;
       audio.onended = () => {
@@ -275,7 +322,7 @@ export default function Home() {
       notify(error instanceof Error ? error.message : "Eve couldn’t load her greeting.");
       finishIntroGreeting();
     });
-  }, [finishIntroGreeting, getGreetingAudioUrl, notify, playIntroChirpOnce]);
+  }, [finishIntroGreeting, getGreetingAudioUrl, notify, playIntroChirpOnce, unlockSpeechAudio]);
 
   const museState: MuseState = useMemo(() => {
     if (speaking) return "speaking";
@@ -288,32 +335,107 @@ export default function Home() {
   const stopTracks = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    if (audioLevelFrameRef.current !== null) cancelAnimationFrame(audioLevelFrameRef.current);
+    audioLevelFrameRef.current = null;
+    const context = audioContextRef.current;
+    audioContextRef.current = null;
+    if (context && context.state !== "closed") void context.close();
+    setAudioLevel(0.08);
+  }, []);
+
+  const stopSpeech = useCallback(() => {
+    speechRequestRef.current += 1;
+    const audio = audioRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audioRef.current = null;
+    }
+    if (speechSourceRef.current) {
+      speechSourceRef.current.onended = null;
+      try { speechSourceRef.current.stop(); } catch { /* It may have already ended. */ }
+      speechSourceRef.current = null;
+    }
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    audioUrlRef.current = null;
+    setSpeaking(false);
   }, []);
 
   const playSpeech = useCallback(async (text: string) => {
     if (!text.trim()) return;
+    stopSpeech();
+    const requestId = speechRequestRef.current;
     try {
-      audioRef.current?.pause();
       const audioBlob = await speakText(text, language, speaker);
+      if (requestId !== speechRequestRef.current) return;
+      const speechContext = speechContextRef.current;
+      if (speechContext) {
+        try {
+          if (speechContext.state === "suspended") await speechContext.resume();
+          const audioBuffer = await speechContext.decodeAudioData(await audioBlob.arrayBuffer());
+          if (requestId !== speechRequestRef.current) return;
+          const source = speechContext.createBufferSource();
+          source.buffer = audioBuffer;
+          source.connect(speechContext.destination);
+          speechSourceRef.current = source;
+          source.onended = () => {
+            if (speechSourceRef.current === source) speechSourceRef.current = null;
+            if (requestId === speechRequestRef.current) setSpeaking(false);
+          };
+          setSpeaking(true);
+          source.start();
+          return;
+        } catch { /* Fall through to HTML audio if Web Audio is unavailable. */ }
+      }
       const audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
+      audioUrlRef.current = audioUrl;
       audioRef.current = audio;
       audio.onended = () => {
         URL.revokeObjectURL(audioUrl);
+        if (audioUrlRef.current === audioUrl) audioUrlRef.current = null;
+        if (audioRef.current === audio) audioRef.current = null;
         setSpeaking(false);
       };
       audio.onerror = () => {
         URL.revokeObjectURL(audioUrl);
+        if (audioUrlRef.current === audioUrl) audioUrlRef.current = null;
+        if (audioRef.current === audio) audioRef.current = null;
         setSpeaking(false);
         notify("That audio couldn’t play. Try Play Audio again.");
       };
       setSpeaking(true);
       await audio.play();
     } catch (error) {
+      if (requestId !== speechRequestRef.current) return;
+      audioRef.current?.pause();
+      audioRef.current = null;
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
       setSpeaking(false);
       notify(error instanceof Error ? error.message : "Couldn’t generate audio right now.");
     }
-  }, [language, notify, speaker]);
+  }, [language, notify, speaker, stopSpeech]);
+
+  useEffect(() => () => {
+    const context = speechContextRef.current;
+    speechContextRef.current = null;
+    if (context && context.state !== "closed") void context.close();
+  }, []);
+
+  // Speak once whenever a plan becomes the active view, including plans opened
+  // from History. The toggle lets users opt out for newly generated plans.
+  useEffect(() => {
+    if (stage !== "workspace" || workspaceStage !== "plan" || !plan) return;
+    const shouldSpeak = autoSpeak || forceAutoSpeakPlanRef.current === plan;
+    if (!shouldSpeak || autoSpokenPlanRef.current === plan) return;
+    autoSpokenPlanRef.current = plan;
+    forceAutoSpeakPlanRef.current = null;
+    void playSpeech(`${plan.two_minute_step}. ${plan.nudge}`);
+  }, [autoSpeak, plan, playSpeech, stage, workspaceStage]);
+
+  useEffect(() => () => stopSpeech(), [stopSpeech]);
 
   const saveHistory = useCallback((entry: HistoryEntry) => {
     setHistory((current) => {
@@ -328,20 +450,21 @@ export default function Home() {
       notify("Tell me one thing you’ve been putting off first.");
       return;
     }
-    setStepComplete(false);
+    if (autoSpeak) unlockSpeechAudio();
     setWorking(true);
     setToast("");
     try {
       const result = await createPlan(nextTask.trim(), nextMood, language);
       setPlan(result);
+      setWorkspaceStage("plan");
+      setSprintComplete(false);
       saveHistory({ id: crypto.randomUUID(), task: nextTask.trim(), mood: nextMood, languageCode: language, plan: result, createdAt: new Date().toISOString() });
-      if (autoSpeak) void playSpeech(`${result.two_minute_step}. ${result.nudge}`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Couldn’t make a plan just now.");
     } finally {
       setWorking(false);
     }
-  }, [task, mood, language, autoSpeak, notify, playSpeech, saveHistory]);
+  }, [task, mood, language, autoSpeak, notify, saveHistory, unlockSpeechAudio]);
 
   const handleShredDocument = useCallback(async (file: File) => {
     if (working) return;
@@ -352,13 +475,13 @@ export default function Home() {
     }
 
     const fileName = file.name;
+    unlockSpeechAudio();
     const documentTask = `Document: ${fileName}`;
     setFileDragActive(false);
     fileDragDepthRef.current = 0;
     setShredAnimationFile(fileName);
     setShredding(true);
     setWorking(true);
-    setStepComplete(false);
     setToast("");
     void playRobotChirp(true);
 
@@ -366,6 +489,9 @@ export default function Home() {
       const result = await shredDocument(file, language);
       const detectedMood: Mood = result.prism_analysis?.detected_mood ?? "auto";
       setPlan(result);
+      forceAutoSpeakPlanRef.current = result;
+      setWorkspaceStage("plan");
+      setSprintComplete(false);
       setTask(documentTask);
       setMood(detectedMood);
       saveHistory({
@@ -376,14 +502,13 @@ export default function Home() {
         plan: result,
         createdAt: new Date().toISOString(),
       });
-      void playSpeech(`${result.two_minute_step}. ${result.nudge}`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not shred this document.");
     } finally {
       setWorking(false);
       setShredding(false);
     }
-  }, [language, notify, playSpeech, saveHistory, working]);
+  }, [language, notify, saveHistory, unlockSpeechAudio, working]);
 
   const handleFileDragEnter = useCallback((event: ReactDragEvent<HTMLElement>) => {
     if (!Array.from(event.dataTransfer.types).includes("Files")) return;
@@ -421,6 +546,28 @@ export default function Home() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
+      try {
+        const context = new AudioContext();
+        audioContextRef.current = context;
+        await context.resume();
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 256;
+        context.createMediaStreamSource(stream).connect(analyser);
+        const samples = new Uint8Array(analyser.fftSize);
+        const readLevel = () => {
+          analyser.getByteTimeDomainData(samples);
+          let energy = 0;
+          for (const sample of samples) {
+            const centered = (sample - 128) / 128;
+            energy += centered * centered;
+          }
+          setAudioLevel(Math.min(1, Math.sqrt(energy / samples.length) * 3.2));
+          audioLevelFrameRef.current = requestAnimationFrame(readLevel);
+        };
+        readLevel();
+      } catch {
+        setAudioLevel(0.35);
+      }
       const options = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? { mimeType: "audio/webm;codecs=opus" } : undefined;
       const recorder = new MediaRecorder(stream, options);
       chunksRef.current = [];
@@ -508,7 +655,6 @@ export default function Home() {
 
   const completeFirstStep = useCallback(() => {
     playChime();
-    setStepComplete(true);
     updateDailyStats((current) => ({ ...current, unblocked: current.unblocked + 1 }));
     setCelebrating(true);
     window.setTimeout(() => setCelebrating(false), 2000);
@@ -526,28 +672,24 @@ export default function Home() {
     localStorage.setItem("unblock-me-sounds-muted", String(next));
   };
 
-  const progress = sprintComplete ? 100 : sprintActive ? 84 : stepComplete ? 67 : task.trim() || plan ? 34 : 0;
   const focusedMinutes = Math.floor(dailyStats.focusedSeconds / 60);
-
   const restoreEntry = (entry: HistoryEntry) => {
+    unlockSpeechAudio();
+    autoSpokenPlanRef.current = null;
     setTask(entry.task);
     setMood(entry.mood);
     if (entry.languageCode) setLanguage(entry.languageCode);
     setPlan(entry.plan);
-    setStepComplete(false);
+    setWorkspaceStage("plan");
     setSprintComplete(false);
     setHistoryOpen(false);
   };
 
   return (
+    <>
+    <AuroraBackground mood={mood} isThinking={working} cursor={gaze} />
     <AnimatePresence>
-      {stage === "workspace" ? <motion.main key="workspace" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.35 }} className={`relative isolate mx-auto min-h-screen max-w-[1320px] px-4 pb-10 sm:px-7 lg:px-10 ${sprintActive ? "energy-sprint" : ""}`}>
-      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
-        <motion.div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 8%, rgba(72, 91, 184, 0.24), transparent 58%)" }} animate={{ opacity: !plan && !sprintActive ? [0.72, 1, 0.72] : 0.16, scale: !plan && !sprintActive ? [1, 1.04, 1] : 1 }} transition={{ duration: 9, repeat: !plan && !sprintActive ? Infinity : 0, ease: "easeInOut" }} />
-        <motion.div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 82% 38%, rgba(205, 137, 76, 0.17), transparent 48%), radial-gradient(ellipse at 25% 42%, rgba(101, 84, 205, 0.23), transparent 56%)" }} animate={{ opacity: plan && !sprintActive ? [0.45, 0.8, 0.45] : 0 }} transition={{ duration: 5.5, repeat: plan && !sprintActive ? Infinity : 0, ease: "easeInOut" }} />
-        <motion.div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 48%, rgba(34, 211, 238, 0.12), transparent 54%), radial-gradient(ellipse at 53% 60%, rgba(52, 211, 153, 0.1), transparent 65%)" }} animate={{ opacity: sprintActive ? [0.5, 0.95, 0.5] : 0 }} transition={{ duration: 2.6, repeat: sprintActive ? Infinity : 0, ease: "easeInOut" }} />
-        <motion.div className="absolute left-1/2 top-1/2 aspect-square w-[min(95vw,900px)] -translate-x-1/2 -translate-y-1/2 rounded-full border border-cyan-200/20" animate={{ opacity: sprintActive ? [0.06, 0.25, 0.06] : 0, scale: sprintActive ? [0.86, 1.02, 0.86] : 0.86 }} transition={{ duration: 3, repeat: sprintActive ? Infinity : 0, ease: "easeInOut" }} />
-      </div>
+      {stage === "workspace" ? <motion.main key="workspace" onPointerMove={(event) => setGaze({ x: Math.max(-1, Math.min(1, (event.clientX / window.innerWidth - 0.5) * 2)), y: Math.max(-1, Math.min(1, (event.clientY / window.innerHeight - 0.5) * 2)) })} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.35 }} className={`relative z-10 mx-auto min-h-screen max-w-[1320px] px-4 pb-10 sm:px-7 lg:px-10 ${sprintActive ? "energy-sprint" : ""}`}>
       <header className="relative flex h-[76px] items-center justify-between border-b border-white/[0.07]">
         <a href="#home" className="group flex items-center gap-2.5" aria-label="Unblock Me home">
           <span className="grid h-7 w-7 place-items-center rounded-[9px] border border-indigo-200/20 bg-indigo-200/[0.07] text-indigo-100">
@@ -573,26 +715,19 @@ export default function Home() {
         </div>
       </header>
 
-      <section className="mx-auto mt-4 max-w-[760px] rounded-2xl border border-white/[0.06] bg-white/[0.018] px-4 py-3" aria-label="Inertia broken progress">
-        <div className="flex items-center justify-between gap-3 text-[10px] text-white/45">
-          <span className={progress >= 34 ? "text-indigo-100/85" : ""}>1. Vent</span>
-          <span className={progress >= 67 ? "text-emerald-100/85" : ""}>2. 2-Min Step</span>
-          <span className={progress >= 84 ? "text-cyan-100/85" : ""}>3. 5-Min Sprint</span>
-        </div>
-        <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/[0.06]">
-          <motion.div className="h-full rounded-full bg-gradient-to-r from-indigo-300 via-cyan-200 to-emerald-200" animate={{ width: `${progress}%` }} transition={{ duration: 0.55, ease: "easeOut" }} />
-        </div>
-      </section>
+      <nav className="mx-auto mt-4 flex w-fit max-w-full items-center gap-2 overflow-x-auto px-2 py-2" aria-label="Unblock Me steps">
+        <button type="button" onClick={() => setWorkspaceStage("vent")} aria-current={workspaceStage === "vent" ? "step" : undefined} className={`whitespace-nowrap px-2 py-2 text-[10px] transition sm:px-3 sm:text-xs ${workspaceStage === "vent" ? "text-white" : "text-white/45 hover:text-white/80"}`}>1. Vent</button>
+        <span aria-hidden="true" className="text-white/20">—</span>
+        <button type="button" disabled={!plan} onClick={() => setWorkspaceStage("plan")} aria-current={workspaceStage === "plan" ? "step" : undefined} className={`whitespace-nowrap px-2 py-2 text-[10px] transition disabled:opacity-25 sm:px-3 sm:text-xs ${workspaceStage === "plan" ? "text-white" : "text-white/45 hover:text-white/80"}`}>2. 2-Min Step</button>
+        <span aria-hidden="true" className="text-white/20">—</span>
+        <button type="button" disabled={!plan} onClick={() => { if (!plan) return; if (workspaceStage !== "plan") { setWorkspaceStage("plan"); return; } sprintStartRef.current?.(); }} className={`whitespace-nowrap px-2 py-2 text-[10px] transition disabled:opacity-25 sm:px-3 sm:text-xs ${sprintActive || sprintComplete ? "text-cyan-100" : "text-white/45 hover:text-white/80"}`}>3. 5-Min Sprint</button>
+      </nav>
 
-      <section id="home" className="pb-8 pt-9 text-center sm:pb-10 sm:pt-12">
-        <p className="text-[10px] font-medium uppercase tracking-[0.28em] text-indigo-100/50">A softer way to get started</p>
-        <h1 className="mt-3 text-[34px] font-semibold tracking-[-0.05em] text-white sm:text-[46px]">Let’s make it <span className="text-white/50">smaller.</span></h1>
-        <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-white/45">You don’t have to solve it all. Just tell me what’s been weighing on you.</p>
-      </section>
-
-      <div className="grid items-stretch gap-4 lg:grid-cols-[0.94fr_1.06fr] lg:gap-5">
-        <section
-          className={`panel eve-panel relative flex flex-col rounded-[26px] border p-5 transition-colors sm:p-7 lg:p-8 ${fileDragActive ? "dread-drop-active" : ""}`}
+      <AnimatePresence mode="wait">
+      <motion.div key={workspaceStage} initial={{ opacity: 0, y: 12, scale: 0.99 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: 0.99 }} transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }} className="mx-auto w-full max-w-3xl">
+      {workspaceStage === "vent" ? <motion.section
+          layoutId="vent-card"
+          className={`panel eve-panel relative flex flex-col rounded-[30px] border border-white/10 bg-[#0d1017]/80 p-5 backdrop-blur-xl transition-colors sm:p-7 lg:p-8 ${fileDragActive ? "dread-drop-active" : ""}`}
           aria-label="Tell Eve what you are putting off"
           onDragEnter={handleFileDragEnter}
           onDragOver={handleFileDragOver}
@@ -626,8 +761,8 @@ export default function Home() {
           </div>
 
           <div className="relative py-5 sm:py-7">
-            <motion.div layoutId="eve-companion" transition={{ layout: { duration: 0.75, ease: [0.22, 1, 0.36, 1] } }}>
-              <MuseAvatar state={museState} mood={mood} celebrating={celebrating} dragOver={fileDragActive} disabled={working || (speaking && !greetingPlaying)} onClick={handleEveTap} />
+            <motion.div layoutId="eve-avatar" transition={{ layout: { duration: 0.75, ease: [0.22, 1, 0.36, 1] } }}>
+              <MuseAvatar state={museState} mood={mood} audioLevel={audioLevel} celebrating={celebrating} dragOver={fileDragActive} disabled={working || (speaking && !greetingPlaying)} onClick={handleEveTap} />
             </motion.div>
             {fileDragActive && <p className="mt-2 text-center text-xs font-medium text-cyan-100/85">Drop it here—I’ll eat the scary part.</p>}
             {greetingCaption && <p className="mx-auto mt-3 max-w-sm text-center text-[11px] leading-5 text-indigo-100/65">{greetingCaption}</p>}
@@ -635,69 +770,53 @@ export default function Home() {
             {working && <p role="status" className="mt-4 text-center text-[11px] text-indigo-100/65">{shredding ? "Shredding your dread with Sarvam Vision…" : recording ? "" : plan ? "Making room for your next step…" : "Turning that into something doable…"}</p>}
           </div>
 
-          <div className="mb-3 flex flex-wrap justify-center gap-2" aria-label="Quick task starters">
-            {starterTasks.map((starter) => <button key={starter} type="button" disabled={working} onClick={() => { playPop(); setTask(starter); void submitPlan(starter, mood); }} className="rounded-full border border-white/[0.1] bg-white/[0.025] px-3 py-2 text-[10px] text-white/60 transition hover:border-indigo-200/25 hover:bg-indigo-200/[0.06] hover:text-white disabled:opacity-45">{starter}</button>)}
+          <div className="mb-4 grid grid-cols-2 gap-2" aria-label="Quick task starters">
+            {starterTasks.map((starter) => <button key={starter} type="button" disabled={working} onClick={() => { playPop(); setTask(starter); void submitPlan(starter, mood); }} className="min-h-9 rounded-full border border-white/[0.1] bg-white/[0.025] px-2.5 py-2 text-[10px] text-white/60 transition hover:border-indigo-200/25 hover:bg-indigo-200/[0.06] hover:text-white disabled:opacity-45">{starter}</button>)}
           </div>
 
           <div className="mt-auto">
             <label htmlFor="task" className="mb-2 block text-[10px] font-semibold uppercase tracking-[0.18em] text-white/40">Or type what you’re putting off</label>
-            <textarea id="task" value={task} onChange={(event) => setTask(event.target.value)} rows={3} placeholder="Start anywhere. It doesn’t have to sound neat…" className="w-full resize-y rounded-2xl border border-white/[0.1] bg-[#06070c]/75 px-4 py-3.5 text-[14px] leading-6 text-white/90 outline-none placeholder:text-white/25 focus:border-indigo-200/35 focus:ring-2 focus:ring-indigo-200/[0.06]" />
+            <motion.div className="relative" animate={{ scale: working ? 0.96 : 1, y: working ? -16 : 0, opacity: working ? 0.72 : 1 }} transition={{ type: "spring", stiffness: 175, damping: 20 }}>
+              <textarea id="task" value={task} onChange={(event) => setTask(event.target.value)} onFocus={() => setGaze({ x: 0, y: 0.8 })} onBlur={() => setGaze({ x: 0, y: 0 })} rows={4} placeholder="Start anywhere. It doesn’t have to sound neat…" className="w-full resize-y rounded-2xl border border-white/[0.1] bg-[#06070c]/75 px-4 pb-12 pt-3.5 text-[14px] leading-6 text-white/90 outline-none placeholder:text-white/25 focus:border-indigo-200/35 focus:ring-2 focus:ring-indigo-200/[0.06]" />
+              <input ref={fileInputRef} id="dread-shredder-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" className="sr-only" disabled={working} onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void handleShredDocument(file); event.currentTarget.value = ""; }} />
+              <label htmlFor="dread-shredder-file" onDragOver={(event) => event.preventDefault()} className={`absolute bottom-2 right-2 inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-semibold transition sm:text-xs ${fileDragActive ? "border-cyan-200/60 bg-cyan-200/[0.16] text-cyan-50 shadow-[0_0_22px_rgba(34,211,238,0.2)]" : "border-cyan-200/25 bg-indigo-300/[0.09] text-indigo-100 shadow-[0_0_18px_rgba(129,140,248,0.09)] hover:border-cyan-200/50 hover:bg-indigo-300/[0.15] hover:text-white"} ${working ? "pointer-events-none opacity-50" : ""}`} title="Choose a PDF, PNG, or JPG to shred"><svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0 text-cyan-200" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="m5.2 8.8 4.3-4.3a2 2 0 0 1 2.8 2.8l-5.7 5.7a3.2 3.2 0 0 1-4.5-4.5l5.8-5.8" /></svg><span>Shred a document</span><span className="hidden border-l border-white/15 pl-2 text-[9px] font-medium text-white/50 sm:inline">PDF · PNG · JPG</span></label>
+            </motion.div>
 
             <div className="mt-5">
               <p className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/40">How are you feeling?</p>
-              <div className="flex flex-wrap gap-2">
-                {moods.map((item) => <button key={item.id} onClick={() => { playPop(); setMood(item.id); }} aria-pressed={mood === item.id} className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-2 text-[11px] transition sm:px-3 ${mood === item.id ? "border-indigo-200/25 bg-indigo-200/[0.09] text-white" : "border-white/[0.09] bg-white/[0.025] text-white/55 hover:border-white/20 hover:text-white/80"}`}><span className="text-indigo-100/75">{item.symbol}</span>{item.label}</button>)}
+              <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1">
+                {moods.map((item) => <button key={item.id} onClick={() => { playPop(); setMood(item.id); }} aria-pressed={mood === item.id} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-2 text-[9px] transition sm:gap-1.5 sm:px-2.5 sm:text-[10px] ${mood === item.id ? "border-indigo-200/35 bg-indigo-200/[0.12] text-white shadow-[0_0_16px_rgba(99,102,241,.1)]" : "border-white/[0.09] bg-white/[0.025] text-white/55 hover:border-white/20 hover:text-white/80"}`}><span className="text-indigo-100/75">{item.symbol}</span>{item.label}</button>)}
               </div>
             </div>
 
             <div className="mt-5 flex items-center justify-between gap-3">
               <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/50"><input type="checkbox" checked={autoSpeak} onChange={(event) => setAutoSpeak(event.target.checked)} className="h-3.5 w-3.5 accent-indigo-200" />Auto-speak my plan</label>
-              <button onClick={() => void submitPlan()} disabled={working || !task.trim()} className="group inline-flex min-w-[150px] items-center justify-center gap-2 rounded-xl border border-indigo-200/30 bg-white px-5 py-3 text-xs font-semibold text-[#080910] shadow-[0_0_18px_rgba(129,140,248,0.14)] transition hover:border-cyan-200/45 hover:bg-indigo-100 disabled:bg-white/50"><span className="transition group-hover:translate-x-0.5">Unblock Me</span><span aria-hidden="true">↗</span></button>
+              <button onClick={() => void submitPlan()} disabled={working || !task.trim()} className="group inline-flex min-w-[150px] items-center justify-center gap-2 rounded-full border border-indigo-200/25 bg-white px-5 py-3 text-xs font-semibold text-[#080910] shadow-[0_0_20px_rgba(129,140,248,0.14)] transition hover:border-cyan-200/45 hover:bg-indigo-100 disabled:bg-white/50"><span className="transition group-hover:translate-x-0.5">Unblock Me</span><span aria-hidden="true">↗</span></button>
             </div>
 
-            <input
-              ref={fileInputRef}
-              id="dread-shredder-file"
-              type="file"
-              accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
-              className="sr-only"
-              disabled={working}
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                if (file) void handleShredDocument(file);
-                event.currentTarget.value = "";
-              }}
-            />
-            <label
-              htmlFor="dread-shredder-file"
-              onDragOver={(event) => event.preventDefault()}
-              className={`mt-3 flex flex-wrap cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed px-3 py-2.5 text-[10px] transition ${fileDragActive ? "border-cyan-200/50 bg-cyan-200/[0.07] text-cyan-50" : "border-white/[0.12] bg-white/[0.018] text-white/45 hover:border-indigo-200/30 hover:text-white/75"} ${working ? "pointer-events-none opacity-50" : ""}`}
-            >
-              <span aria-hidden="true">↥</span>
-              <span className="font-semibold text-cyan-100/70">Dread Shredder</span>
-              <span className="text-white/25">·</span>
-              <span>Drop a scary PDF or screenshot</span>
-              <span className="text-white/25">·</span>
-              <span className="text-cyan-100/70">choose file</span>
-            </label>
           </div>
-        </section>
-
-        <PlanCard
+        </motion.section> : <PlanCard
           plan={plan}
+          task={task}
           languageCode={language}
+          mood={mood}
+          gaze={gaze}
+          onEditTask={() => setWorkspaceStage("vent")}
           onStepCompleted={completeFirstStep}
-          onPlay={() => { if (plan) void playSpeech(`${plan.two_minute_step}. ${plan.nudge}`); }}
-          onMidpoint={() => { if (plan) void playSpeech(plan.nudge); }}
+          onPlay={() => { unlockSpeechAudio(); if (plan) void playSpeech(`${plan.two_minute_step}. ${plan.nudge}`); }}
+          onSpeak={playSpeech}
+          onStopAudio={stopSpeech}
           onSprintActiveChange={handleSprintActiveChange}
           onSprintFinished={finishSprint}
-        />
-      </div>
+          onSprintStartReady={(start) => { sprintStartRef.current = start; }}
+        />}
+      </motion.div>
+      </AnimatePresence>
 
       <AnimatePresence>
         {toast && <motion.div role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} className="fixed bottom-5 left-1/2 z-50 w-[min(520px,calc(100vw-28px))] -translate-x-1/2 rounded-2xl border border-white/10 bg-[#141722]/95 px-4 py-3 text-center text-xs leading-5 text-white/80 shadow-2xl backdrop-blur">{toast}</motion.div>}
       </AnimatePresence>
-      </motion.main> : <motion.main key="intro" onPointerDownCapture={(event) => { if (!entryLanded && (event.target as HTMLElement).closest(".eve-entry-flight")) return; playIntroChirpOnce(); }} onPointerMove={(event) => setGaze({ x: Math.max(-1, Math.min(1, (event.clientX / window.innerWidth - 0.5) * 2)), y: Math.max(-1, Math.min(1, (event.clientY / window.innerHeight - 0.5) * 2)) })} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.45 }} className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-[#05060b] px-5 py-12 text-white">
+      </motion.main> : <motion.main key="intro" onPointerDownCapture={(event) => { if (!entryLanded && (event.target as HTMLElement).closest(".eve-entry-flight")) return; playIntroChirpOnce(); }} onPointerMove={(event) => setGaze({ x: Math.max(-1, Math.min(1, (event.clientX / window.innerWidth - 0.5) * 2)), y: Math.max(-1, Math.min(1, (event.clientY / window.innerHeight - 0.5) * 2)) })} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.45 }} className="relative z-10 flex min-h-screen items-center justify-center overflow-hidden px-5 py-12 text-white">
         <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden="true">
           <motion.div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 42%, rgba(75, 89, 190, 0.28), transparent 42%), radial-gradient(ellipse at 50% 56%, rgba(34, 211, 238, 0.11), transparent 58%)" }} animate={{ opacity: [0.7, 1, 0.7], scale: [0.96, 1.04, 0.96] }} transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }} />
           <div className="eve-entry-shade absolute inset-0 bg-black/30" />
@@ -706,7 +825,7 @@ export default function Home() {
         {stage === "onboarding" && <button type="button" onClick={() => { setHasGreeted(true); setStage("workspace"); }} className="absolute right-5 top-5 rounded-full border border-white/[0.09] px-3 py-1.5 text-[10px] text-white/45 transition hover:border-white/20 hover:text-white/80">Skip</button>}
         <div className="w-full max-w-2xl text-center">
           <p className={stage === "onboarding" ? "eve-intro-reveal" : "text-[10px] font-semibold uppercase tracking-[0.3em] text-indigo-100/45"}>UNBLOCK ME · YOUR CALM CORNER</p>
-          <motion.div layoutId="eve-companion" transition={{ layout: { duration: 0.75, ease: [0.22, 1, 0.36, 1] } }} className="mx-auto mt-7">
+          <motion.div layoutId="eve-avatar" transition={{ layout: { duration: 0.75, ease: [0.22, 1, 0.36, 1] } }} className="mx-auto mt-7">
             <div className="eve-entry-stage">
               <div className="eve-entry-trail" aria-hidden="true" />
               <div className="eve-entry-spotlight" aria-hidden="true" />
@@ -714,7 +833,7 @@ export default function Home() {
               <div className="eve-entry-flight">
                 <div className="eve-entry-land">
                   <div className="origin-center scale-110 sm:scale-[1.35]">
-                    <MuseAvatar state={stage === "greeting" ? "speaking" : "curious"} mood={mood} gaze={gaze} disabled={stage === "onboarding" && !entryLanded} blinkNow={stage === "onboarding" && entryBlink} entrySmile={stage === "onboarding" && entrySmile} onClick={() => { if (!entryLanded && stage === "onboarding") return; if (stage === "greeting") finishIntroGreeting(); else playIntroChirpOnce(); }} />
+                    <MuseAvatar state={stage === "greeting" ? "speaking" : "curious"} mood={mood} gaze={gaze} showTagline={false} disabled={stage === "onboarding" && !entryLanded} blinkNow={stage === "onboarding" && entryBlink} entrySmile={stage === "onboarding" && entrySmile} onClick={() => { if (!entryLanded && stage === "onboarding") return; if (stage === "greeting") finishIntroGreeting(); else playIntroChirpOnce(); }} />
                   </div>
                 </div>
               </div>
@@ -729,7 +848,7 @@ export default function Home() {
                 {voicePresets.map((preset) => <button key={preset.speaker} type="button" disabled={!entryLanded} aria-pressed={speaker === preset.speaker} onClick={() => setSpeaker(preset.speaker)} className={`rounded-full border px-3.5 py-2 text-[11px] transition ${speaker === preset.speaker ? "border-indigo-200/35 bg-indigo-200/[0.1] text-white shadow-[0_0_16px_rgba(129,140,248,0.1)]" : "border-white/[0.1] bg-white/[0.025] text-white/55 hover:border-white/20 hover:text-white/85"}`}>{preset.label}</button>)}
               </div>
               <div className="eve-intro-reveal mx-auto mt-5 flex max-w-2xl flex-wrap justify-center gap-3">
-                {languages.map(([label, code]) => <button key={code} type="button" disabled={!entryLanded} onPointerEnter={() => { if (greetingHoverTimerRef.current !== null) window.clearTimeout(greetingHoverTimerRef.current); greetingHoverTimerRef.current = window.setTimeout(() => { void getGreetingAudioUrl(code).catch(() => undefined); }, 180); }} onPointerLeave={() => { if (greetingHoverTimerRef.current !== null) window.clearTimeout(greetingHoverTimerRef.current); greetingHoverTimerRef.current = null; }} onFocus={() => { void getGreetingAudioUrl(code).catch(() => undefined); }} onClick={() => chooseLanguage(code)} className="w-[min(46vw,170px)] rounded-full border border-white/[0.1] bg-white/[0.025] px-3 py-3 text-xs text-white/70 transition hover:-translate-y-0.5 hover:border-cyan-200/30 hover:bg-indigo-200/[0.07] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/50">{label}</button>)}
+                {languages.map(([label, code]) => <button key={code} type="button" disabled={!entryLanded} aria-pressed={language === code} onPointerEnter={() => { if (greetingHoverTimerRef.current !== null) window.clearTimeout(greetingHoverTimerRef.current); greetingHoverTimerRef.current = window.setTimeout(() => { void getGreetingAudioUrl(code).catch(() => undefined); }, 180); }} onPointerLeave={() => { if (greetingHoverTimerRef.current !== null) window.clearTimeout(greetingHoverTimerRef.current); greetingHoverTimerRef.current = null; }} onFocus={() => { void getGreetingAudioUrl(code).catch(() => undefined); }} onClick={() => chooseLanguage(code)} className={`w-[min(46vw,170px)] rounded-full border px-3 py-3 text-xs transition hover:-translate-y-0.5 hover:border-cyan-200/30 hover:bg-indigo-200/[0.07] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/50 ${language === code ? "border-indigo-200/35 bg-indigo-200/[0.11] text-white shadow-[0_0_16px_rgba(129,140,248,0.11)]" : "border-white/[0.1] bg-white/[0.025] text-white/70"}`}>{label}</button>)}
               </div>
             </div> : <motion.div key="greeting-caption" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mx-auto mt-12 max-w-lg">
               <p className="text-sm leading-7 text-indigo-100/75">{greetingCaption}</p>
@@ -739,5 +858,6 @@ export default function Home() {
         </div>
       </motion.main>}
     </AnimatePresence>
+    </>
   );
 }

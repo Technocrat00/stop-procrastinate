@@ -42,6 +42,32 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 
 .subtle-scrollbar { scrollbar-color: #343748 transparent; scrollbar-width: thin; }
 
+@keyframes aurora-float-1 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  25% { transform: translate(22vw, 12vh) scale(1.15); }
+  50% { transform: translate(8vw, -10vh) scale(.95); }
+  75% { transform: translate(-12vw, 8vh) scale(1.1); }
+}
+
+@keyframes aurora-float-2 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  25% { transform: translate(-24vw, -14vh) scale(1.2); }
+  50% { transform: translate(-10vw, 12vh) scale(.92); }
+  75% { transform: translate(14vw, -6vh) scale(1.08); }
+}
+
+@keyframes aurora-sweep {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.aurora-float-one { transform-origin: 60% 50%; animation: aurora-float-1 10s ease-in-out infinite; }
+.aurora-float-two { transform-origin: 40% 50%; animation: aurora-float-2 13s ease-in-out infinite; }
+.aurora-float-one-thinking { transform-origin: 60% 50%; animation: aurora-float-1 7s ease-in-out infinite; }
+.aurora-float-two-thinking { transform-origin: 40% 50%; animation: aurora-float-2 9s ease-in-out infinite; }
+.aurora-sweep { animation: aurora-sweep 16s linear infinite; }
+.aurora-sweep-thinking { animation: aurora-sweep 11s linear infinite; }
+
 .eve-entry-stage {
   position: relative;
   isolation: isolate;
@@ -228,6 +254,12 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .aurora-float-one,
+  .aurora-float-two,
+  .aurora-float-one-thinking,
+  .aurora-float-two-thinking,
+  .aurora-sweep,
+  .aurora-sweep-thinking { animation-duration: .01ms; }
   .energy-sprint .focus-sprint-running,
   .sparkle-burst i { animation-duration: .01ms; }
   .eve-entry-flight { animation: eve-stage-fade .45s ease-out both; }

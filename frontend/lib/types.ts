@@ -11,6 +11,20 @@ export type PrismAnalysis = {
   used_fallback: boolean;
 };
 
+export type MultiDayPlanItem = {
+  day: number;
+  label: string;
+  focus_title: string;
+  two_minute_step: string;
+  tip: string;
+};
+
+export type SprintCues = {
+  start: string;
+  midpoint: string;
+  complete: string;
+};
+
 export type Plan = {
   two_minute_step: string;
   done_for_you: string;
@@ -19,6 +33,8 @@ export type Plan = {
   file_name?: string;
   extracted_preview?: string;
   analysis?: PrismAnalysis;
+  multi_day_plan?: MultiDayPlanItem[];
+  sprint_cues?: SprintCues;
 };
 
 export type HistoryEntry = {

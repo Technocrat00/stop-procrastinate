@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -51,6 +51,20 @@ class UnblockRequest(BaseModel):
         return value
 
 
+class MultiDayPlan(BaseModel):
+    day: int = Field(ge=1, le=7)
+    label: str
+    focus_title: str
+    two_minute_step: str
+    tip: str
+
+
+class SprintCues(BaseModel):
+    start: str
+    midpoint: str
+    complete: str
+
+
 class UnblockPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -58,12 +72,18 @@ class UnblockPlan(BaseModel):
     done_for_you: str
     nudge: str
     prism_analysis: Optional[dict] = None
+    multi_day_plan: list[MultiDayPlan] = Field(default_factory=list)
+    sprint_cues: SprintCues = Field(default_factory=lambda: SprintCues(
+        start="Take a breath, then give one small step five minutes.",
+        midpoint="You are halfway there; keep going gently, one moment at a time.",
+        complete="You did it. Take a short break and drink some water.",
+    ))
 
 
 class ShredDocResponse(UnblockPlan):
     file_name: str
     extracted_preview: str
-    analysis: dict
+    analysis: dict[str, Any]
 
 
 class AnalyzeRequest(BaseModel):
