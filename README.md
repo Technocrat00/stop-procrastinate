@@ -1,10 +1,10 @@
 # Unblock Me
 
-**Live app:** [stop-procrastinate.vercel.app](https://stop-procrastinate.vercel.app/) ·
+**Live app:** [stop-procrastinate.vercel.app](https://stop-procrastinate.vercel.app/)
 
-Unblock Me is a voice-first anti-procrastination buddy powered by **6 Sarvam AI products** across **10 Indian languages (+ English)** for the Sarvam Year-End Hackathon (*Resolution 05: Stop Procrastinating*). Tell **Eve** what you are putting off, speak to her, or upload a document you have been avoiding. Eve turns it into one small first step, a starter draft, and a nudge.
+Unblock Me is a voice-first anti-procrastination buddy built with **6 Sarvam AI products** for the Sarvam Year-End Hackathon (*Resolution 05: Stop Procrastinating*). Tell **Eve** what you are putting off, speak to her, or upload a document you have been avoiding. Eve turns it into one small first step, a starter draft, and a nudge.
 
-> **Note for reviewers:** The backend runs on Render's free tier, so the very first request after idle time may take ~20–30 seconds to wake up.
+> **Note for reviewers:** If the Render backend is on the free plan, it can sleep after 15 minutes without traffic. Waking from idle can take about a minute; the frontend pings `/health` on launch and shows a status while it waits.
 
 ## How it connects
 
@@ -107,7 +107,7 @@ Audio and document uploads use multipart form fields named `file` and `language_
 
 ## Languages and Sarvam products
 
-Plan generation, voice, and translation support **10 Indian languages (+ English)**: English, Hindi, Kannada, Tamil, Telugu, Malayalam, Marathi, Bengali, Gujarati, Punjabi, and Odia. Speech-to-text supports English, Hindi, Kannada, and code-mixed speech.
+The main language picker offers English, Hindi, Kannada, Tamil, Telugu, Malayalam, Marathi, Bengali, Gujarati, and Punjabi. Draft translation also offers Odia. Speech-to-text supports English, Hindi, Kannada, and code-mixed speech.
 
 The app uses these **six Sarvam AI products**:
 
