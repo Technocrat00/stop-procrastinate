@@ -29,6 +29,19 @@ app.add_middleware(
 )
 
 
+def sarvam_http_error(action: str, error: SarvamCallError) -> HTTPException:
+    provider_status = getattr(error.__cause__, "status_code", None)
+    if provider_status == 402:
+        return HTTPException(status_code=503, detail="Sarvam reports that no API credits are available. Check the account balance and try again.")
+    if provider_status == 429:
+        return HTTPException(status_code=503, detail="Sarvam is rate limiting requests. Wait a moment and try again.")
+    if provider_status in (401, 403):
+        return HTTPException(status_code=503, detail="Sarvam rejected the API credentials or product access. Check the backend key and account permissions.")
+    if provider_status is not None:
+        return HTTPException(status_code=502, detail=f"Sarvam {action} failed (HTTP {provider_status}). Please try again.")
+    return HTTPException(status_code=502, detail=f"Sarvam {action} failed. Please try again.")
+
+
 @app.get("/", include_in_schema=False)
 def home() -> dict[str, str]:
     return {
@@ -179,11 +192,8 @@ def unblock(request: UnblockRequest) -> UnblockPlan:
             status_code=503,
             detail="SARVAM_API_KEY is missing. Set it in the project .env file.",
         ) from None
-    except SarvamCallError:
-        raise HTTPException(
-            status_code=502,
-            detail="Sarvam could not generate a valid plan. Please try again.",
-        ) from None
+    except SarvamCallError as exc:
+        raise sarvam_http_error("plan generation", exc) from None
 
 
 @app.post("/regenerate-step")
@@ -192,8 +202,8 @@ def regenerate(request: RegenerateStepRequest) -> dict[str, str]:
         return regenerate_step(request.task, request.current_step, request.language_code, request.mood, request.mode)
     except MissingSarvamAPIKey:
         raise HTTPException(status_code=503, detail="SARVAM_API_KEY is missing. Set it in the project .env file.") from None
-    except SarvamCallError:
-        raise HTTPException(status_code=502, detail="Sarvam could not make a new first step. Please try again.") from None
+    except SarvamCallError as exc:
+        raise sarvam_http_error("step regeneration", exc) from None
 
 
 @app.post("/sprint-reply")
@@ -202,8 +212,8 @@ def sprint_reply(request: SprintReplyRequest) -> dict[str, Any]:
         return generate_sprint_reply(request.message, request.task, request.current_step, request.elapsed_seconds, request.state, request.language_code)
     except MissingSarvamAPIKey:
         raise HTTPException(status_code=503, detail="SARVAM_API_KEY is missing. Set it in the project .env file.") from None
-    except SarvamCallError:
-        raise HTTPException(status_code=502, detail="Eve could not reply just now. Please try again.") from None
+    except SarvamCallError as exc:
+        raise sarvam_http_error("sprint coaching", exc) from None
 
 
 @app.post("/shred-doc", response_model=ShredDocResponse)
@@ -252,8 +262,8 @@ async def shred_doc(
         raise HTTPException(status_code=504, detail="Sarvam Vision is taking too long to read this document. Please try again.") from None
     except SarvamDocumentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    except SarvamCallError:
-        raise HTTPException(status_code=502, detail="Sarvam could not process this document. Please try again.") from None
+    except SarvamCallError as exc:
+        raise sarvam_http_error("document processing", exc) from None
 
 
 @app.post("/analyze")
@@ -275,8 +285,10 @@ def translate(request: TranslateRequest) -> dict[str, str]:
         )
     except MissingSarvamAPIKey:
         raise HTTPException(status_code=503, detail="SARVAM_API_KEY is missing. Set it in the project .env file.") from None
-    except SarvamCallError:
-        raise HTTPException(status_code=502, detail="Sarvam could not translate this text. Please try again.") from None
+    except SarvamCallError as exc:
+        raise sarvam_http_error("translation", exc) from None
+
+
 @app.post("/transcribe")
 async def transcribe(
     file: UploadFile = File(...),
@@ -324,8 +336,5 @@ def speak(request: SpeakRequest) -> Response:
             status_code=500,
             detail="SARVAM_API_KEY is missing. Set it in the project .env file.",
         ) from None
-    except SarvamCallError:
-        raise HTTPException(
-            status_code=500,
-            detail="Sarvam could not generate speech. Please try again.",
-        ) from None
+    except SarvamCallError as exc:
+        raise sarvam_http_error("speech generation", exc) from None

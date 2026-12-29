@@ -62,7 +62,7 @@ Copy-Item .env.local.example .env.local
 npm run dev
 ```
 
-Open `http://localhost:3000`. The frontend uses `http://127.0.0.1:8000` by default. To use a different backend, set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` and restart the frontend. Do not commit `.env.local`.
+Open `http://localhost:3000`. The frontend uses `http://127.0.0.1:8000` by default. It checks `/health` on launch to warm the backend. If a hosted backend has been idle, its first response can take longer; Eve shows a brief status while it wakes. To use a different backend, set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` and restart the frontend. Do not commit `.env.local`.
 
 On macOS or Linux, use `python3 -m venv .venv`, `source .venv/bin/activate`, `cp .env.local.example .env.local`, and `python3 -m uvicorn main:app --reload`.
 

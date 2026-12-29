@@ -6,7 +6,7 @@ import MuseAvatar from "@/components/MuseAvatar";
 import AuroraBackground from "@/components/AuroraBackground";
 import PlanCard from "@/components/PlanCard";
 import HowItWorksGuide from "@/components/HowItWorksGuide";
-import { createPlan, shredDocument, speakText, transcribeAudio } from "@/lib/api";
+import { createPlan, shredDocument, speakText, transcribeAudio, warmBackend } from "@/lib/api";
 import { playChime, playLevelUp, playPop, playRobotChirp, setSoundsMuted } from "@/lib/sounds";
 import type { HistoryEntry, Mood, MuseState, Plan, Speaker } from "@/lib/types";
 
@@ -74,6 +74,8 @@ export default function Home() {
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [recording, setRecording] = useState(false);
   const [working, setWorking] = useState(false);
+  const [backendWaking, setBackendWaking] = useState(false);
+  const [slowRequest, setSlowRequest] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [hasGreeted, setHasGreeted] = useState(false);
   const [greetingPlaying, setGreetingPlaying] = useState(false);
@@ -120,6 +122,30 @@ export default function Home() {
     const timer = window.setTimeout(() => setShredAnimationFile(""), 1000);
     return () => window.clearTimeout(timer);
   }, [shredAnimationFile]);
+
+  useEffect(() => {
+    let active = true;
+    const hintTimer = window.setTimeout(() => {
+      if (active) setBackendWaking(true);
+    }, 6000);
+    void warmBackend().catch(() => undefined).finally(() => {
+      window.clearTimeout(hintTimer);
+      if (active) setBackendWaking(false);
+    });
+    return () => {
+      active = false;
+      window.clearTimeout(hintTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!working) {
+      setSlowRequest(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowRequest(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [working]);
 
   useEffect(() => {
     // Browsers that allow synthesized audio on load can play Eve's tiny hello;
@@ -737,6 +763,8 @@ export default function Home() {
         </div>
       </header>
 
+      {(backendWaking || slowRequest) && <p role="status" className="mx-auto mt-2 max-w-xl text-center text-[10px] leading-4 text-cyan-100/55">{backendWaking ? "Waking the backend; the first response can take about a minute." : "This is taking a little longer than usual. Please keep this page open."}</p>}
+
       <nav className="mx-auto mt-4 flex w-fit max-w-full items-center gap-2 overflow-x-auto px-2 py-2" aria-label="Unblock Me steps">
         <button type="button" onClick={() => setWorkspaceStage("vent")} aria-current={workspaceStage === "vent" ? "step" : undefined} className={`whitespace-nowrap px-2 py-2 text-[10px] transition sm:px-3 sm:text-xs ${workspaceStage === "vent" ? "text-white" : "text-white/45 hover:text-white/80"}`}>1. Vent</button>
         <span aria-hidden="true" className="text-white/20">—</span>
@@ -878,6 +906,7 @@ export default function Home() {
               <button type="button" onClick={finishIntroGreeting} className="mt-6 rounded-full border border-indigo-200/25 bg-indigo-200/[0.08] px-5 py-2.5 text-xs font-medium text-indigo-50 transition hover:border-cyan-200/40 hover:bg-indigo-200/[0.13]">Continue</button>
             </motion.div>}
           </AnimatePresence>
+          {(backendWaking || slowRequest) && <p role="status" className="mx-auto mt-3 max-w-sm text-[10px] leading-4 text-cyan-100/55">{backendWaking ? "Waking the backend; the first response can take about a minute." : "This is taking a little longer than usual. Please keep this page open."}</p>}
           {stage === "onboarding" && <button type="button" onClick={() => setHowItWorksOpen(true)} className="mt-5 rounded-full px-3 py-2 text-[10px] text-slate-300/45 transition hover:text-cyan-100/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/40">How it works?</button>}
         </div>
       </motion.main>}

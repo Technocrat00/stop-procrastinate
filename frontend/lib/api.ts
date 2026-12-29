@@ -2,6 +2,11 @@ import type { Mood, Plan, Speaker } from "./types";
 
 const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
+export async function warmBackend(): Promise<void> {
+  const response = await fetch(`${apiBaseUrl}/health`, { cache: "no-store" });
+  if (!response.ok) throw new Error("Backend health check failed.");
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
